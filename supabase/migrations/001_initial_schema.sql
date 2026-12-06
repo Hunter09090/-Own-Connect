@@ -102,8 +102,9 @@ begin
     raise exception 'Invitation code is invalid, expired, or already used.';
   end if;
 
+  -- Lock the single settings row so simultaneous signups cannot exceed the cap.
+  select max_users into allowed_members from public.app_settings where id = true for update;
   select count(*) into current_members from public.profiles;
-  select max_users into allowed_members from public.app_settings where id = true;
 
   if current_members >= coalesce(allowed_members, 20) then
     raise exception 'Own Connect has reached its member limit.';
@@ -146,10 +147,29 @@ alter table public.messages enable row level security;
 -- App users may see profiles, but may only change their own non-admin fields.
 create policy "Profiles visible to authenticated members"
   on public.profiles for select to authenticated using (true);
+-- Prevent clients from promoting themselves or removing the admin flag.
+create or replace function public.keep_profile_admin_flag()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $
+begin
+  new.is_admin := old.is_admin;
+  new.updated_at := now();
+  return new;
+end;
+$;
+
+drop trigger if exists preserve_profile_admin_flag on public.profiles;
+create trigger preserve_profile_admin_flag
+  before update on public.profiles
+  for each row execute function public.keep_profile_admin_flag();
+
 create policy "Users update own profile"
   on public.profiles for update to authenticated
   using (id = (select auth.uid()))
-  with check (id = (select auth.uid()) and is_admin = (select p.is_admin from public.profiles p where p.id = (select auth.uid())));
+  with check (id = (select auth.uid()));
 
 create policy "Members see conversations they belong to"
   on public.conversations for select to authenticated

@@ -153,13 +153,13 @@ returns trigger
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $$
 begin
   new.is_admin := old.is_admin;
   new.updated_at := now();
   return new;
 end;
-$;
+$$;
 
 drop trigger if exists preserve_profile_admin_flag on public.profiles;
 create trigger preserve_profile_admin_flag

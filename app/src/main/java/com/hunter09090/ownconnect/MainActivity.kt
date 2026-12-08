@@ -779,6 +779,7 @@ private fun GroupManagementDialog(
     var loading by remember(group.id) { mutableStateOf(true) }
     var busy by remember(group.id) { mutableStateOf(false) }
     var error by remember(group.id) { mutableStateOf<String?>(null) }
+    var confirmDelete by remember(group.id) { mutableStateOf(false) }
     fun reload() {
         loading = true
         Thread {
@@ -865,9 +866,9 @@ private fun GroupManagementDialog(
                     }) { Text("Leave group", color = Color(0xFFFF9999)) }
                 }
                 if (myRole == "owner") {
-                    TextButton(enabled = !busy, onClick = {
-                        perform({ SupabaseChat.deleteGroup(session, group.id) }, { onRemoved(group.id) })
-                    }) { Text("Delete group permanently", color = Color(0xFFFF7777)) }
+                    TextButton(enabled = !busy, onClick = { confirmDelete = true }) {
+                        Text("Delete group permanently", color = Color(0xFFFF7777))
+                    }
                     Text("Transfer ownership before leaving. Deleting a group permanently removes its messages.", color = Color.LightGray, fontSize = 10.sp)
                 }
             }
@@ -875,6 +876,20 @@ private fun GroupManagementDialog(
         confirmButton = { TextButton(onClick = onClose, enabled = !busy) { Text("Done") } },
         dismissButton = { if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Mint) }
     )
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) confirmDelete = false },
+            title = { Text("Delete this group?") },
+            text = { Text("This permanently deletes the group, its membership and all messages. This cannot be undone.") },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    perform({ SupabaseChat.deleteGroup(session, group.id) }, { onRemoved(group.id) })
+                    confirmDelete = false
+                }) { Text("Delete permanently", color = Color(0xFFFF7777)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }, enabled = !busy) { Text("Cancel") } }
+        )
+    }
 }
 
 @Composable

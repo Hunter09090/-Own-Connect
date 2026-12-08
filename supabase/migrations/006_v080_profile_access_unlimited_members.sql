@@ -8,6 +8,13 @@ grant usage on schema public to authenticated;
 grant select (id, display_name, bio) on table public.profiles to authenticated;
 grant select (last_seen_at) on table public.profiles to authenticated;
 grant update (last_seen_at) on table public.profiles to authenticated;
+grant update (last_read_at) on table public.conversation_members to authenticated;
+
+drop policy if exists "Users update own conversation read receipt" on public.conversation_members;
+create policy "Users update own conversation read receipt"
+  on public.conversation_members for update to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
 
 drop policy if exists "Profiles visible to authenticated members" on public.profiles;
 create policy "Profiles visible to authenticated members"

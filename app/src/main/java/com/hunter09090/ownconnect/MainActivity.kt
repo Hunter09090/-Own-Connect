@@ -72,7 +72,8 @@ private data class AuthResult(
     val session: AuthSession? = null
 )
 
-private data class Member(val id: String, val name: String, val bio: String)
+private data class Member(val id: String, val name: String, val bio: String, val lastSeenAt: String? = null)
+private data class InboxItem(val conversationId: String, val member: Member, val preview: String, val previewAt: String, val unread: Boolean)
 private data class ChatMessage(
     val id: String, val senderId: String, val body: String,
     val createdAt: String, val editedAt: String?, val deletedAt: String?
@@ -214,14 +215,57 @@ private object SupabaseAuth {
 
 private object SupabaseChat {
     fun members(session: AuthSession): List<Member> {
-        val path = "/rest/v1/profiles?select=id,display_name,bio&id=neq.${session.userId}&order=display_name.asc&limit=100"
+        val path = "/rest/v1/profiles?select=id,display_name,bio,last_seen_at&id=neq.${session.userId}&order=display_name.asc&limit=100"
         val r = SupabaseHttp.request("GET", path, token = session.accessToken)
         if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
         val arr = JSONArray(r.second)
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
-            Member(o.optString("id"), o.optString("display_name").ifBlank { "Own Connect member" }, o.optString("bio"))
+            Member(o.optString("id"), o.optString("display_name").ifBlank { "Own Connect member" }, o.optString("bio"),
+                o.optString("last_seen_at").takeIf { it.isNotBlank() && it != "null" })
         }
+    }
+    fun touchPresence(session: AuthSession) {
+        val r = SupabaseHttp.request("PATCH", "/rest/v1/profiles?id=eq.${session.userId}",
+            JSONObject().put("last_seen_at", java.time.Instant.now().toString()), session.accessToken, "return=minimal")
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+    }
+    fun markRead(session: AuthSession, cid: String) {
+        val r = SupabaseHttp.request("PATCH", "/rest/v1/conversation_members?conversation_id=eq.$cid&user_id=eq.${session.userId}",
+            JSONObject().put("last_read_at", java.time.Instant.now().toString()), session.accessToken, "return=minimal")
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+    }
+    fun peerReadAt(session: AuthSession, cid: String): String? {
+        val r = SupabaseHttp.request("GET", "/rest/v1/conversation_members?select=last_read_at&conversation_id=eq.$cid&user_id=neq.${session.userId}", token = session.accessToken)
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+        val a = JSONArray(r.second)
+        return if (a.length()==0) null else a.getJSONObject(0).optString("last_read_at").takeIf { it.isNotBlank() && it != "null" }
+    }
+    fun inbox(session: AuthSession): List<InboxItem> {
+        val r = SupabaseHttp.request("GET", "/rest/v1/conversation_members?select=conversation_id,last_read_at&user_id=eq.${session.userId}", token=session.accessToken)
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+        val rows=JSONArray(r.second); val out=mutableListOf<InboxItem>()
+        for (i in 0 until rows.length()) {
+            val row=rows.getJSONObject(i); val cid=row.optString("conversation_id")
+            val ownRead=row.optString("last_read_at")
+            val p=SupabaseHttp.request("GET", "/rest/v1/conversation_members?select=user_id&conversation_id=eq.$cid&user_id=neq.${session.userId}", token=session.accessToken)
+            if (p.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(p.second))
+            val peers=JSONArray(p.second); if(peers.length()==0) continue
+            val peerId=peers.getJSONObject(0).optString("user_id")
+            val pr=SupabaseHttp.request("GET", "/rest/v1/profiles?select=id,display_name,bio,last_seen_at&id=eq.$peerId&limit=1", token=session.accessToken)
+            if(pr.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(pr.second))
+            val profiles=JSONArray(pr.second); if(profiles.length()==0) continue
+            val profile=profiles.getJSONObject(0)
+            val member=Member(profile.optString("id"),profile.optString("display_name").ifBlank{"Own Connect member"},profile.optString("bio"),profile.optString("last_seen_at"))
+            val mr=SupabaseHttp.request("GET", "/rest/v1/messages?select=sender_id,body,created_at&conversation_id=eq.$cid&order=created_at.desc&limit=1", token=session.accessToken)
+            if(mr.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(mr.second))
+            val msgs=JSONArray(mr.second); val last=if(msgs.length()==0)null else msgs.getJSONObject(0)
+            val at=last?.optString("created_at").orEmpty(); val sender=last?.optString("sender_id").orEmpty()
+            val preview=when { last==null -> "কথোপকথন শুরু করুন"; sender==session.userId -> "আপনি: "+last.optString("body"); else -> last.optString("body") }
+            val unread=sender.isNotBlank() && sender!=session.userId && (ownRead.isBlank() || ownRead=="null" || at>ownRead)
+            out.add(InboxItem(cid,member,preview,at,unread))
+        }
+        return out.sortedByDescending { it.previewAt }
     }
     fun openDirect(session: AuthSession, targetId: String): String {
         val r = SupabaseHttp.request("POST", "/rest/v1/rpc/create_direct_conversation",
@@ -372,7 +416,7 @@ private fun OwnConnectScreen(context: Context) {
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Text("PRIVATE BY INVITATION  •  VERSION 0.4.0", color = Mint, fontSize = 10.sp)
+                Text("PRIVATE BY INVITATION  •  VERSION 0.6.0", color = Mint, fontSize = 10.sp)
             }
         }
     }
@@ -381,95 +425,102 @@ private fun OwnConnectScreen(context: Context) {
 @Composable
 private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: () -> Unit) {
     var members by remember { mutableStateOf<List<Member>>(emptyList()) }
+    var inbox by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
     var search by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf("inbox") }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var activeMember by remember { mutableStateOf<Member?>(null) }
     var activeConversation by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-
-    fun loadMembers() {
-        loading = true; error = null
-        Thread {
-            val result = runCatching { SupabaseChat.members(session) }
-            Handler(Looper.getMainLooper()).post {
-                loading = false
-                result.onSuccess { members = it }.onFailure { error = it.message ?: "সদস্যদের তালিকা আনা যায়নি।" }
-            }
-        }.start()
+    fun loadMembers() { loading=true; Thread {
+        val r=runCatching { SupabaseChat.members(session) }
+        Handler(Looper.getMainLooper()).post { loading=false; r.onSuccess { members=it }.onFailure { error=it.message } }
+    }.start() }
+    fun loadInbox() { Thread {
+        val r=runCatching { SupabaseChat.inbox(session) }
+        Handler(Looper.getMainLooper()).post { r.onSuccess { inbox=it }.onFailure { error=it.message } }
+    }.start() }
+    LaunchedEffect(session.userId) {
+        loadMembers(); loadInbox()
+        while(true) { runCatching { SupabaseChat.touchPresence(session) }; delay(60000) }
     }
-    LaunchedEffect(session.userId) { loadMembers() }
-    if (activeMember != null && activeConversation != null) {
-        DirectChatScreen(session, activeMember!!, activeConversation!!, onBack = {
-            activeMember = null; activeConversation = null
-        })
+    LaunchedEffect(tab,activeConversation) { if(tab=="inbox" && activeConversation==null) while(true) { delay(12000); loadInbox() } }
+    if(activeMember!=null && activeConversation!=null) {
+        DirectChatScreen(session,activeMember!!,activeConversation!!) { activeMember=null; activeConversation=null; loadInbox() }
         return
     }
-    Column(Modifier.fillMaxSize().background(AppBg).padding(horizontal = 18.dp, vertical = 14.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Image(painter = painterResource(R.drawable.own_connect_logo), contentDescription = "Own Connect logo", modifier = Modifier.size(48.dp))
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text("Own Connect", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text(session.email, color = Color(0xFF9DAAC1), fontSize = 11.sp)
-            }
-            TextButton(onClick = onSignOut) { Text("Sign out", color = Mint) }
+    Column(Modifier.fillMaxSize().background(AppBg).padding(16.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Image(painterResource(R.drawable.own_connect_logo), "Own Connect logo", Modifier.size(46.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) { Text("Own Connect",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold); Text(session.email,color=Color.LightGray,fontSize=10.sp) }
+            TextButton(onClick=onSignOut) { Text("Sign out",color=Mint) }
         }
-        Spacer(Modifier.height(22.dp))
-        Text("Your private circle", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text("সদস্য নির্বাচন করে ব্যক্তিগত কথোপকথন শুরু করো।", color = Color(0xFF9DAAC1), fontSize = 12.sp)
-        Spacer(Modifier.height(16.dp))
-        OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("Search members") }, shape = RoundedCornerShape(15.dp))
-        Spacer(Modifier.height(12.dp))
-        if (loading) {
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Mint) }
-        } else if (error != null) {
-            Column(Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text(error!!, color = Color(0xFFFF9999), textAlign = TextAlign.Center)
-                TextButton(onClick = { loadMembers() }) { Text("Try again", color = Mint) }
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth().background(CardBg,RoundedCornerShape(14.dp)).padding(4.dp)) {
+            listOf("inbox" to "Inbox","members" to "Members").forEach { (key,label) ->
+                Box(Modifier.weight(1f).background(if(tab==key) Color(0xFF29476B) else Color.Transparent,RoundedCornerShape(10.dp)).clickable { tab=key }.padding(11.dp),contentAlignment=Alignment.Center) {
+                    Text(label,color=if(tab==key) Mint else Color.LightGray,fontWeight=FontWeight.SemiBold)
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        if(tab=="inbox") {
+            Row(verticalAlignment=Alignment.CenterVertically) { Text("Your Inbox",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); TextButton(onClick={loadInbox()}) { Text("Refresh",color=Mint) } }
+            if(inbox.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
+                Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                    Text("এখনো কোনো কথোপকথন নেই",color=Color.White)
+                    Text("Members থেকে কাউকে বেছে চ্যাট শুরু করুন",color=Color.LightGray,fontSize=12.sp)
+                    TextButton(onClick={tab="members"}) { Text("Find members",color=Mint) }
+                }
+            } else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                items(inbox,key={it.conversationId}) { item ->
+                    Row(Modifier.fillMaxWidth().background(CardBg,RoundedCornerShape(15.dp)).clickable { activeMember=item.member; activeConversation=item.conversationId }.padding(13.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Box(Modifier.size(44.dp).background(Color(0xFF263B60),CircleShape),contentAlignment=Alignment.Center) { Text(item.member.name.take(1).uppercase(),color=Mint,fontWeight=FontWeight.Bold) }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                Text(item.member.name,color=Color.White,fontWeight=FontWeight.SemiBold)
+                                val online=item.member.lastSeenAt?.let { runCatching { java.time.Instant.parse(it).toEpochMilli()>System.currentTimeMillis()-120000 }.getOrDefault(false) }==true
+                                if(online) Text("  Online",color=Mint,fontSize=9.sp)
+                            }
+                            Text(item.preview,color=if(item.unread) Color.White else Color.LightGray,fontSize=12.sp,maxLines=1)
+                        }
+                        if(item.unread) Box(Modifier.size(9.dp).background(Mint,CircleShape))
+                    }
+                }
             }
         } else {
-            val filtered = members.filter { it.name.contains(search, true) || it.bio.contains(search, true) }
-            if (filtered.isEmpty()) {
-                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Text(if (members.isEmpty()) "এখনো অন্য কোনো সদস্য নেই।" else "কোনো সদস্য পাওয়া যায়নি।", color = Color(0xFF9DAAC1))
-                }
-            } else {
-                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    items(filtered, key = { it.id }) { member ->
-                        Row(
-                            Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(17.dp))
-                                .clickable(enabled = !busy) {
-                                    busy = true
-                                    Thread {
-                                        val result = runCatching { SupabaseChat.openDirect(session, member.id) }
-                                        Handler(Looper.getMainLooper()).post {
-                                            busy = false
-                                            result.onSuccess { activeMember = member; activeConversation = it }
-                                                .onFailure { error = it.message ?: "Chat শুরু করা যায়নি।" }
-                                        }
-                                    }.start()
-                                }.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.size(46.dp).background(Color(0xFF263B60), CircleShape), contentAlignment = Alignment.Center) {
-                                Text(member.name.take(1).uppercase(), color = Mint, fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                            }
-                            Spacer(Modifier.width(12.dp))
+            Text("Your private circle",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)
+            OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("Search members")})
+            if(loading) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) { CircularProgressIndicator(color=Mint) }
+            else if(error!=null) Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) { Text(error!!,color=Color(0xFFFF9999)); TextButton(onClick={loadMembers()}) { Text("Try again",color=Mint) } }
+            else {
+                val filtered=members.filter { it.name.contains(search,true)||it.bio.contains(search,true) }
+                if(filtered.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) { Text("এখনো অন্য কোনো সদস্য নেই।",color=Color.LightGray) }
+                else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    items(filtered,key={it.id}) { member ->
+                        Row(Modifier.fillMaxWidth().background(CardBg,RoundedCornerShape(15.dp)).clickable(enabled=!busy) {
+                            busy=true; Thread {
+                                val r=runCatching { SupabaseChat.openDirect(session,member.id) }
+                                Handler(Looper.getMainLooper()).post { busy=false; r.onSuccess { activeMember=member; activeConversation=it }.onFailure { error=it.message } }
+                            }.start()
+                        }.padding(13.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Box(Modifier.size(44.dp).background(Color(0xFF263B60),CircleShape),contentAlignment=Alignment.Center) { Text(member.name.take(1).uppercase(),color=Mint,fontWeight=FontWeight.Bold) }
+                            Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(member.name, color = Color.White, fontWeight = FontWeight.SemiBold)
-                                Text(member.bio.ifBlank { "Own Connect member" }, color = Color(0xFF9DAAC1), fontSize = 12.sp, maxLines = 1)
+                                Text(member.name,color=Color.White,fontWeight=FontWeight.SemiBold)
+                                Text(member.bio.ifBlank{"Own Connect member"},color=Color.LightGray,fontSize=11.sp)
                             }
-                            Text("Chat  ›", color = Mint, fontSize = 12.sp)
+                            Text("Chat ›",color=Mint)
                         }
                     }
                 }
             }
         }
-        if (busy) { Spacer(Modifier.height(8.dp)); LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mint) }
-        Text("Members: ${members.size}  •  Private invitation network", Modifier.fillMaxWidth().padding(top = 10.dp),
-            color = Color(0xFF66758F), fontSize = 10.sp, textAlign = TextAlign.Center)
+        if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Mint)
+        Text("Private invitation network",Modifier.fillMaxWidth().padding(top=8.dp),color=Color(0xFF66758F),fontSize=10.sp,textAlign=TextAlign.Center)
     }
 }
 
@@ -482,12 +533,14 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     var error by remember { mutableStateOf<String?>(null) }
     var editTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var editText by remember { mutableStateOf("") }
-
+    var peerReadAt by remember { mutableStateOf<String?>(null) }
     fun refresh() {
         Thread {
             val result = runCatching { SupabaseChat.messages(session, conversationId) }
+            runCatching { SupabaseChat.markRead(session, conversationId) }
+            val peerRead = runCatching { SupabaseChat.peerReadAt(session, conversationId) }.getOrNull()
             Handler(Looper.getMainLooper()).post {
-                loading = false
+                loading = false; peerReadAt = peerRead
                 result.onSuccess { messages = it }.onFailure { error = it.message ?: "Message load failed" }
             }
         }.start()
@@ -526,7 +579,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                             Text(if (msg.deletedAt != null) "This message was deleted" else msg.body,
                                 color = if (msg.deletedAt != null) Color(0xFFB5C0D2) else Color.White, fontSize = 14.sp)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-                                Text(formatTime(msg.createdAt) + if (msg.editedAt != null) " · edited" else "",
+                                Text(formatTime(msg.createdAt) + (if (msg.editedAt != null) " · edited" else "") + (if (mine && peerReadAt != null && peerReadAt!! >= msg.createdAt) " · Seen" else ""),
                                     color = Color(0xFFB5C0D2), fontSize = 9.sp)
                                 if (mine && msg.deletedAt == null) {
                                     Spacer(Modifier.width(6.dp))
@@ -601,4 +654,10 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
 private fun formatTime(raw: String): String = runCatching {
     val instant = java.time.Instant.parse(raw)
     SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date.from(instant))
+}.getOrDefault("")
+private fun formatDateTime(raw: String): String = runCatching {
+    val date=Date.from(java.time.Instant.parse(raw))
+    val today=SimpleDateFormat("yyyyMMdd",Locale.getDefault()).format(Date())
+    val thatDay=SimpleDateFormat("yyyyMMdd",Locale.getDefault()).format(date)
+    SimpleDateFormat(if(today==thatDay) "h:mm a" else "dd MMM",Locale.getDefault()).format(date)
 }.getOrDefault("")

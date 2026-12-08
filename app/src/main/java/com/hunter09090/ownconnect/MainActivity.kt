@@ -225,6 +225,23 @@ private object SupabaseChat {
             Member(o.optString("id"), o.optString("display_name").ifBlank { "Own Connect member" }, o.optString("bio"), null)
         }
     }
+
+    fun myProfile(session: AuthSession): Member {
+        val path = "/rest/v1/profiles?select=id,display_name,bio&id=eq.${session.userId}&limit=1"
+        val r = SupabaseHttp.request("GET", path, token = session.accessToken)
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+        val rows = JSONArray(r.second)
+        if (rows.length() == 0) throw IllegalStateException("আপনার Profile পাওয়া যায়নি।")
+        val p = rows.getJSONObject(0)
+        return Member(p.optString("id"), p.optString("display_name"), p.optString("bio"))
+    }
+
+    fun updateProfile(session: AuthSession, name: String, bio: String) {
+        val payload = JSONObject().put("display_name", name.trim()).put("bio", bio.trim())
+        val r = SupabaseHttp.request("PATCH",
+            "/rest/v1/profiles?id=eq.${session.userId}", payload, session.accessToken, "return=minimal")
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+    }
     fun touchPresence(session: AuthSession) {
         // Presence heartbeat is paused until the database migration is confirmed.
     }
@@ -416,7 +433,7 @@ private fun OwnConnectScreen(context: Context) {
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Text("PRIVATE BY INVITATION  •  VERSION 0.8.0", color = Mint, fontSize = 10.sp)
+                Text("PRIVATE BY INVITATION  •  VERSION 0.9.0", color = Mint, fontSize = 10.sp)
             }
         }
     }
@@ -428,6 +445,11 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     var inbox by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
     var search by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf("inbox") }
+    var showProfile by remember { mutableStateOf(false) }
+    var profileName by remember { mutableStateOf("") }
+    var profileBio by remember { mutableStateOf("") }
+    var profileSaving by remember { mutableStateOf(false) }
+    var profileError by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var activeMember by remember { mutableStateOf<Member?>(null) }
@@ -441,8 +463,17 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         val r=runCatching { SupabaseChat.inbox(session) }
         Handler(Looper.getMainLooper()).post { r.onSuccess { inbox=it }.onFailure { error=it.message } }
     }.start() }
+    fun loadProfile() {
+        Thread {
+            val result = runCatching { SupabaseChat.myProfile(session) }
+            Handler(Looper.getMainLooper()).post {
+                result.onSuccess { profileName = it.name; profileBio = it.bio }
+                    .onFailure { profileError = it.message }
+            }
+        }.start()
+    }
     LaunchedEffect(session.userId) {
-        loadMembers(); loadInbox()
+        loadMembers(); loadInbox(); loadProfile()
     }
     LaunchedEffect(tab,activeConversation) { if(tab=="inbox" && activeConversation==null) while(true) { delay(12000); loadInbox() } }
     if(activeMember!=null && activeConversation!=null) {
@@ -454,6 +485,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
             Image(painterResource(R.drawable.own_connect_logo), "Own Connect logo", Modifier.size(46.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) { Text("Own Connect",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold); Text(session.email,color=Color.LightGray,fontSize=10.sp) }
+            TextButton(onClick={ showProfile=true; profileError=null; loadProfile() }) { Text("Profile",color=Mint) }
             TextButton(onClick=onSignOut) { Text("Sign out",color=Mint) }
         }
         Spacer(Modifier.height(14.dp))
@@ -523,6 +555,35 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         }
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Mint)
         Text("Private invitation network",Modifier.fillMaxWidth().padding(top=8.dp),color=Color(0xFF66758F),fontSize=10.sp,textAlign=TextAlign.Center)
+    }
+    if (showProfile) {
+        AlertDialog(
+            onDismissRequest = { if (!profileSaving) showProfile = false },
+            title = { Text("Edit your profile") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(profileName, { profileName = it }, Modifier.fillMaxWidth(),
+                        label = { Text("Display name") }, singleLine = true, enabled = !profileSaving)
+                    OutlinedTextField(profileBio, { profileBio = it }, Modifier.fillMaxWidth(),
+                        label = { Text("About you") }, minLines = 3, maxLines = 4, enabled = !profileSaving)
+                    if (profileError != null) Text(profileError!!, color = Color(0xFFFF9999), fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !profileSaving && profileName.trim().isNotEmpty(), onClick = {
+                    profileSaving = true; profileError = null
+                    Thread {
+                        val result = runCatching { SupabaseChat.updateProfile(session, profileName, profileBio) }
+                        Handler(Looper.getMainLooper()).post {
+                            profileSaving = false
+                            result.onSuccess { showProfile = false; loadMembers() }
+                                .onFailure { profileError = it.message ?: "Profile update failed" }
+                        }
+                    }.start()
+                }) { if (profileSaving) CircularProgressIndicator(Modifier.size(16.dp)) else Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showProfile = false }, enabled = !profileSaving) { Text("Cancel") } }
+        )
     }
 }
 

@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -327,9 +329,7 @@ private fun OwnConnectScreen(context: Context) {
                 }.start()
             })
             else -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Box(Modifier.size(72.dp).background(Brush.linearGradient(listOf(Blue, Mint)), CircleShape), contentAlignment = Alignment.Center) {
-                    Text("O", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Black)
-                }
+                Image(painter = painterResource(R.drawable.own_connect_logo), contentDescription = "Own Connect logo", modifier = Modifier.size(88.dp))
                 Spacer(Modifier.height(16.dp))
                 Text("Own Connect", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 Text("Your people. Your private space.", color = Color(0xFFADB9D1), fontSize = 13.sp)
@@ -407,9 +407,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     }
     Column(Modifier.fillMaxSize().background(AppBg).padding(horizontal = 18.dp, vertical = 14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).background(Brush.linearGradient(listOf(Blue, Mint)), CircleShape), contentAlignment = Alignment.Center) {
-                Text("O", color = Color.White, fontWeight = FontWeight.Black, fontSize = 24.sp)
-            }
+            Image(painter = painterResource(R.drawable.own_connect_logo), contentDescription = "Own Connect logo", modifier = Modifier.size(48.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Own Connect", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)

@@ -215,25 +215,18 @@ private object SupabaseAuth {
 
 private object SupabaseChat {
     fun members(session: AuthSession): List<Member> {
-        val path = "/rest/v1/profiles?select=id,display_name,bio,last_seen_at&id=neq.${session.userId}&order=display_name.asc&limit=100"
-        var r = SupabaseHttp.request("GET", path, token = session.accessToken)
-        // Older databases may not yet have the optional presence column. Keep member search usable.
-        if (r.first !in 200..299 && r.second.contains("last_seen_at", true)) {
-            r = SupabaseHttp.request("GET", path.replace(",last_seen_at", ""), token = session.accessToken)
-        }
+        // Keep the member directory independent of the optional presence column.
+        val path = "/rest/v1/profiles?select=id,display_name,bio&id=neq.${session.userId}&order=display_name.asc&limit=100"
+        val r = SupabaseHttp.request("GET", path, token = session.accessToken)
         if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
         val arr = JSONArray(r.second)
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
-            Member(o.optString("id"), o.optString("display_name").ifBlank { "Own Connect member" }, o.optString("bio"),
-                o.optString("last_seen_at").takeIf { it.isNotBlank() && it != "null" })
+            Member(o.optString("id"), o.optString("display_name").ifBlank { "Own Connect member" }, o.optString("bio"), null)
         }
     }
     fun touchPresence(session: AuthSession) {
-        val r = SupabaseHttp.request("PATCH", "/rest/v1/profiles?id=eq.${session.userId}",
-            JSONObject().put("last_seen_at", java.time.Instant.now().toString()), session.accessToken, "return=minimal")
-        // Presence is optional until migration 005 is applied; do not break the rest of the app.
-        if (r.first !in 200..299 && !r.second.contains("last_seen_at", true)) throw IllegalStateException(SupabaseHttp.error(r.second))
+        // Presence heartbeat is paused until the database migration is confirmed.
     }
     fun markRead(session: AuthSession, cid: String) {
         val r = SupabaseHttp.request("PATCH", "/rest/v1/conversation_members?conversation_id=eq.$cid&user_id=eq.${session.userId}",
@@ -257,14 +250,11 @@ private object SupabaseChat {
             if (p.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(p.second))
             val peers=JSONArray(p.second); if(peers.length()==0) continue
             val peerId=peers.getJSONObject(0).optString("user_id")
-            var pr=SupabaseHttp.request("GET", "/rest/v1/profiles?select=id,display_name,bio,last_seen_at&id=eq.$peerId&limit=1", token=session.accessToken)
-            if(pr.first !in 200..299 && pr.second.contains("last_seen_at", true)) {
-                pr=SupabaseHttp.request("GET", "/rest/v1/profiles?select=id,display_name,bio&id=eq.$peerId&limit=1", token=session.accessToken)
-            }
+            val pr=SupabaseHttp.request("GET", "/rest/v1/profiles?select=id,display_name,bio&id=eq.$peerId&limit=1", token=session.accessToken)
             if(pr.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(pr.second))
             val profiles=JSONArray(pr.second); if(profiles.length()==0) continue
             val profile=profiles.getJSONObject(0)
-            val member=Member(profile.optString("id"),profile.optString("display_name").ifBlank{"Own Connect member"},profile.optString("bio"),profile.optString("last_seen_at"))
+            val member=Member(profile.optString("id"),profile.optString("display_name").ifBlank{"Own Connect member"},profile.optString("bio"),null)
             val mr=SupabaseHttp.request("GET", "/rest/v1/messages?select=sender_id,body,created_at&conversation_id=eq.$cid&order=created_at.desc&limit=1", token=session.accessToken)
             if(mr.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(mr.second))
             val msgs=JSONArray(mr.second); val last=if(msgs.length()==0)null else msgs.getJSONObject(0)
@@ -426,7 +416,7 @@ private fun OwnConnectScreen(context: Context) {
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Text("PRIVATE BY INVITATION  •  VERSION 0.7.0", color = Mint, fontSize = 10.sp)
+                Text("PRIVATE BY INVITATION  •  VERSION 0.8.0", color = Mint, fontSize = 10.sp)
             }
         }
     }
@@ -443,17 +433,16 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     var activeMember by remember { mutableStateOf<Member?>(null) }
     var activeConversation by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    fun loadMembers() { loading=true; Thread {
+    fun loadMembers() { loading=true; error=null; Thread {
         val r=runCatching { SupabaseChat.members(session) }
         Handler(Looper.getMainLooper()).post { loading=false; r.onSuccess { members=it }.onFailure { error=it.message } }
     }.start() }
-    fun loadInbox() { Thread {
+    fun loadInbox() { error=null; Thread {
         val r=runCatching { SupabaseChat.inbox(session) }
         Handler(Looper.getMainLooper()).post { r.onSuccess { inbox=it }.onFailure { error=it.message } }
     }.start() }
     LaunchedEffect(session.userId) {
         loadMembers(); loadInbox()
-        while(true) { runCatching { SupabaseChat.touchPresence(session) }; delay(60000) }
     }
     LaunchedEffect(tab,activeConversation) { if(tab=="inbox" && activeConversation==null) while(true) { delay(12000); loadInbox() } }
     if(activeMember!=null && activeConversation!=null) {
@@ -478,7 +467,12 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         Spacer(Modifier.height(14.dp))
         if(tab=="inbox") {
             Row(verticalAlignment=Alignment.CenterVertically) { Text("Your Inbox",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); TextButton(onClick={loadInbox()}) { Text("Refresh",color=Mint) } }
-            if(inbox.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
+            if(error!=null) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
+                Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                    Text(error!!,color=Color(0xFFFF9999),textAlign=TextAlign.Center)
+                    TextButton(onClick={loadInbox()}) { Text("Try again",color=Mint) }
+                }
+            } else if(inbox.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
                 Column(horizontalAlignment=Alignment.CenterHorizontally) {
                     Text("এখনো কোনো কথোপকথন নেই",color=Color.White)
                     Text("Members থেকে কাউকে বেছে চ্যাট শুরু করুন",color=Color.LightGray,fontSize=12.sp)
@@ -492,8 +486,6 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment=Alignment.CenterVertically) {
                                 Text(item.member.name,color=Color.White,fontWeight=FontWeight.SemiBold)
-                                val online=item.member.lastSeenAt?.let { runCatching { java.time.Instant.parse(it).toEpochMilli()>System.currentTimeMillis()-120000 }.getOrDefault(false) }==true
-                                if(online) Text("  Online",color=Mint,fontSize=9.sp)
                             }
                             Text(item.preview,color=if(item.unread) Color.White else Color.LightGray,fontSize=12.sp,maxLines=1)
                         }

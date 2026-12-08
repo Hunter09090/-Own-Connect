@@ -74,7 +74,7 @@ begin
   select role into caller_role
   from public.conversation_members
   where conversation_id = target_conversation and user_id = caller_id;
-  if caller_role not in ('owner', 'admin') then
+  if caller_role is null or caller_role not in ('owner', 'admin') then
     raise exception 'Only group admins can add members.';
   end if;
   if not exists (select 1 from public.profiles where id = target_user) then

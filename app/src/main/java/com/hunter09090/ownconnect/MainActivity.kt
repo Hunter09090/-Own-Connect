@@ -968,20 +968,6 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     var editText by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var peerReadAt by remember { mutableStateOf<String?>(null) }
-    var uploading by remember { mutableStateOf(false) }
-    val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && !uploading) {
-            uploading = true
-            error = null
-            Thread {
-                val result = runCatching { SupabaseChat.uploadAttachment(context, session, conversationId, uri) }
-                Handler(Looper.getMainLooper()).post {
-                    uploading = false
-                    result.onSuccess { refresh() }.onFailure { error = it.message ?: "Upload failed" }
-                }
-            }.start()
-        }
-    }
     fun refresh() {
         Thread {
             val result = runCatching { SupabaseChat.messages(session, conversationId) }
@@ -995,6 +981,20 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                 result.onSuccess { messages = it }.onFailure { error = it.message ?: "Message load failed" }
             }
         }.start()
+    }
+    var uploading by remember { mutableStateOf(false) }
+    val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !uploading) {
+            uploading = true
+            error = null
+            Thread {
+                val result = runCatching { SupabaseChat.uploadAttachment(context, session, conversationId, uri) }
+                Handler(Looper.getMainLooper()).post {
+                    uploading = false
+                    result.onSuccess { refresh() }.onFailure { error = it.message ?: "Upload failed" }
+                }
+            }.start()
+        }
     }
     LaunchedEffect(conversationId) {
         refresh()

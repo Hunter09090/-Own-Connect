@@ -2,12 +2,13 @@
 
 Private, invitation-only Android messenger project.
 
-## Current project status
+## Current project status (v0.8.0)
 
-- Android app shell and premium sign-in / registration UI are in place.
-- GitHub Actions successfully builds and uploads a debug APK artifact.
-- Supabase database schema is provided in `supabase/migrations/001_initial_schema.sql`.
-- Authentication, live messaging, uploads, notifications, and calls are not yet connected to the app.
+- Invitation-based email registration, email verification, login, password recovery, and encrypted local session storage.
+- Member directory, one-to-one conversations, inbox previews, unread markers, read receipts, text messages, edit/delete, and reply-to-message.
+- Messages and inbox use periodic refresh (not WebSocket push).
+- Member directory no longer queries the optional `profiles.last_seen_at` column.
+- Group chat, media uploads, push notifications, voice/video calls, and end-to-end encryption are not implemented yet.
 
 ## Build APK
 
@@ -52,9 +53,9 @@ Open the **Actions** tab and download the `Own-Connect-debug` artifact from a su
 
 ## Planned milestones
 
-1. Supabase Auth and invitation-based registration
-2. One-to-one and group messaging
-3. Message replies, edits, deletes, and read receipts
-4. Secure media storage and push notifications
+1. Group chat with secure member management
+2. Photo, file, and voice-message uploads with Storage policies
+3. Push notifications (requires Firebase project configuration)
+4. WebSocket-based realtime messaging
 5. Voice/video calling (network traversal and relay costs need careful evaluation)
-6. End-to-end encryption after protocol selection and review
+6. End-to-end encryption after protocol selection and independent security review

@@ -435,7 +435,7 @@ private object SupabaseChat {
         if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
         val signed = JSONObject(r.second).optString("signedURL")
         if (signed.isBlank()) throw IllegalStateException("Download link তৈরি করা যায়নি।")
-        return if (signed.startsWith("http")) signed else SupabaseHttp.BASE.trimEnd('/') + if (signed.startsWith("/")) signed else "/$signed"
+        return if (signed.startsWith("http")) signed else SupabaseHttp.BASE.trimEnd('/') + if (signed.startsWith("/storage/v1/")) signed else "/storage/v1/" + signed.removePrefix("/")
     }
     fun send(session: AuthSession, conversationId: String, body: String, replyTo: String? = null) {
         val payload = JSONObject().put("conversation_id", conversationId)

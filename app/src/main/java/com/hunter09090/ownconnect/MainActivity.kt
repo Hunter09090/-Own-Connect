@@ -8,7 +8,10 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,23 +28,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.delay
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val Blue = Color(0xFF5278FF)
 private val Mint = Color(0xFF55D6BE)
+private val AppBg = Color(0xFF080D19)
+private val CardBg = Color(0xFF19243A)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
-                primary = Blue,
-                secondary = Mint,
-                background = Color(0xFF0A1020),
-                surface = Color(0xFF19243A)
+                primary = Blue, secondary = Mint, background = AppBg, surface = CardBg
             )) { OwnConnectScreen(this) }
         }
     }
@@ -51,7 +58,8 @@ private data class AuthSession(
     val accessToken: String,
     val refreshToken: String,
     val expiresAt: Long,
-    val email: String
+    val email: String,
+    val userId: String
 )
 
 private data class AuthResult(
@@ -62,184 +70,192 @@ private data class AuthResult(
     val session: AuthSession? = null
 )
 
+private data class Member(val id: String, val name: String, val bio: String)
+private data class ChatMessage(
+    val id: String, val senderId: String, val body: String,
+    val createdAt: String, val editedAt: String?, val deletedAt: String?
+)
+
 private object SecureSessionStore {
     private const val PREFS = "own_connect_secure_session"
-
     private fun preferences(context: Context): SharedPreferences {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
+        val masterKey = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
         return EncryptedSharedPreferences.create(
-            context,
-            PREFS,
-            masterKey,
+            context, PREFS, masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
     }
-
     fun save(context: Context, session: AuthSession): Boolean = runCatching {
         preferences(context).edit()
             .putString("access_token", session.accessToken)
             .putString("refresh_token", session.refreshToken)
             .putLong("expires_at", session.expiresAt)
             .putString("email", session.email)
+            .putString("user_id", session.userId)
             .commit()
     }.getOrDefault(false)
-
     fun load(context: Context): AuthSession? = runCatching {
-        val prefs = preferences(context)
-        val access = prefs.getString("access_token", null) ?: return null
-        val refresh = prefs.getString("refresh_token", null) ?: return null
-        val email = prefs.getString("email", null) ?: return null
-        AuthSession(access, refresh, prefs.getLong("expires_at", 0L), email)
+        val p = preferences(context)
+        AuthSession(
+            p.getString("access_token", null) ?: return null,
+            p.getString("refresh_token", null) ?: return null,
+            p.getLong("expires_at", 0L),
+            p.getString("email", null) ?: return null,
+            p.getString("user_id", null) ?: return null
+        )
     }.getOrNull()
+    fun clear(context: Context) { runCatching { preferences(context).edit().clear().commit() } }
+}
 
-    fun clear(context: Context) {
-        runCatching { preferences(context).edit().clear().commit() }
+private object SupabaseHttp {
+    const val BASE = BuildConfig.SUPABASE_URL
+    const val KEY = BuildConfig.SUPABASE_PUBLISHABLE_KEY
+
+    fun request(method: String, path: String, payload: JSONObject? = null,
+                token: String? = null, prefer: String? = null): Pair<Int, String> {
+        val c = URL(BASE.trimEnd('/') + path).openConnection() as HttpURLConnection
+        return try {
+            c.requestMethod = method
+            c.connectTimeout = 15000
+            c.readTimeout = 20000
+            c.setRequestProperty("apikey", KEY)
+            c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            if (!token.isNullOrBlank()) c.setRequestProperty("Authorization", "Bearer $token")
+            if (!prefer.isNullOrBlank()) c.setRequestProperty("Prefer", prefer)
+            if (payload != null) {
+                c.doOutput = true
+                c.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            }
+            val status = c.responseCode
+            val stream = if (status in 200..299) c.inputStream else c.errorStream
+            status to (stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty())
+        } finally { c.disconnect() }
+    }
+
+    fun error(raw: String): String {
+        val j = runCatching { JSONObject(raw) }.getOrNull()
+        return j?.optString("message")?.takeIf { it.isNotBlank() }
+            ?: j?.optString("msg")?.takeIf { it.isNotBlank() }
+            ?: j?.optString("error_description")?.takeIf { it.isNotBlank() }
+            ?: j?.optString("error")?.takeIf { it.isNotBlank() }
+            ?: "সার্ভারের সঙ্গে সংযোগ করা যায়নি। আবার চেষ্টা করুন।"
     }
 }
 
 private object SupabaseAuth {
-    private const val URL_BASE = BuildConfig.SUPABASE_URL
-    private const val API_KEY = BuildConfig.SUPABASE_PUBLISHABLE_KEY
     private const val REDIRECT_URL = "https://hunter09090.github.io/-Own-Connect/"
-
     fun signUp(email: String, password: String, displayName: String, inviteCode: String): AuthResult {
         val redirect = URLEncoder.encode(REDIRECT_URL, "UTF-8")
-        val payload = JSONObject()
-            .put("email", email)
-            .put("password", password)
-            .put("data", JSONObject()
-                .put("display_name", displayName)
-                .put("invite_code", inviteCode))
-        val response = request("/auth/v1/signup?redirect_to=$redirect", payload)
-        if (response.first !in 200..299) return AuthResult(false, readableError(response.second))
-        val body = runCatching { JSONObject(response.second) }.getOrDefault(JSONObject())
+        val payload = JSONObject().put("email", email).put("password", password)
+            .put("data", JSONObject().put("display_name", displayName).put("invite_code", inviteCode))
+        val r = SupabaseHttp.request("POST", "/auth/v1/signup?redirect_to=$redirect", payload)
+        if (r.first !in 200..299) return AuthResult(false, SupabaseHttp.error(r.second))
+        val body = runCatching { JSONObject(r.second) }.getOrDefault(JSONObject())
         val user = body.optJSONObject("user") ?: body
         val returnedEmail = user.optString("email", email)
-        val access = body.optString("access_token")
-        val refresh = body.optString("refresh_token")
-        if (access.isNotBlank() && refresh.isNotBlank()) {
-            val session = AuthSession(access, refresh,
-                System.currentTimeMillis() + body.optLong("expires_in", 3600L) * 1000L,
-                returnedEmail)
-            return AuthResult(true, "অ্যাকাউন্ট তৈরি হয়েছে। আপনি এখন প্রবেশ করেছেন।", returnedEmail,
-                session = session)
-        }
-        return AuthResult(true,
-            "রেজিস্ট্রেশন সফল! আপনার ইমেইলে verification link পাঠানো হয়েছে। ইমেইলটি যাচাই করে তারপর Login করুন।",
-            returnedEmail, true)
+        val session = sessionFrom(body, returnedEmail)
+        return if (session != null) AuthResult(true, "অ্যাকাউন্ট তৈরি হয়েছে।", returnedEmail, session = session)
+        else AuthResult(true, "রেজিস্ট্রেশন সফল! ইমেইলের verification link খুলে তারপর Login করুন।", returnedEmail, true)
     }
-
     fun signIn(context: Context, email: String, password: String): AuthResult {
-        val payload = JSONObject().put("email", email).put("password", password)
-        val response = request("/auth/v1/token?grant_type=password", payload)
-        if (response.first !in 200..299) return AuthResult(false, readableError(response.second))
-        val body = runCatching { JSONObject(response.second) }.getOrDefault(JSONObject())
-        val session = sessionFrom(body, email, null)
-            ?: return AuthResult(false, "Login response অসম্পূর্ণ। আবার চেষ্টা করুন।")
-        if (!SecureSessionStore.save(context, session)) {
-            return AuthResult(false, "Login হয়েছে, কিন্তু নিরাপদ Session সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।")
-        }
-        return AuthResult(true, "সফলভাবে Login হয়েছে। Session নিরাপদে সংরক্ষিত হয়েছে।",
-            session.email, session = session)
+        val r = SupabaseHttp.request("POST", "/auth/v1/token?grant_type=password",
+            JSONObject().put("email", email).put("password", password))
+        if (r.first !in 200..299) return AuthResult(false, SupabaseHttp.error(r.second))
+        val body = runCatching { JSONObject(r.second) }.getOrDefault(JSONObject())
+        val session = sessionFrom(body, email) ?: return AuthResult(false, "Login response অসম্পূর্ণ।")
+        if (!SecureSessionStore.save(context, session)) return AuthResult(false, "নিরাপদ Session সংরক্ষণ করা যায়নি।")
+        return AuthResult(true, "Login সফল হয়েছে।", session.email, session = session)
     }
-
     fun recoverPassword(email: String): AuthResult {
         val redirect = URLEncoder.encode(REDIRECT_URL, "UTF-8")
-        val response = request("/auth/v1/recover?redirect_to=$redirect",
-            JSONObject().put("email", email))
-        return if (response.first in 200..299) {
-            AuthResult(true, "Password reset link আপনার ইমেইলে পাঠানো হয়েছে। Inbox ও Spam folder দেখুন।", email)
-        } else {
-            AuthResult(false, readableError(response.second))
-        }
+        val r = SupabaseHttp.request("POST", "/auth/v1/recover?redirect_to=$redirect", JSONObject().put("email", email))
+        return if (r.first in 200..299) AuthResult(true, "Password reset link ইমেইলে পাঠানো হয়েছে। Inbox ও Spam folder দেখুন।", email)
+        else AuthResult(false, SupabaseHttp.error(r.second))
     }
-
-    fun restoreSession(context: Context): AuthSession? {
+    fun restore(context: Context): AuthSession? {
         val saved = SecureSessionStore.load(context) ?: return null
-        if (saved.expiresAt > System.currentTimeMillis() + 60_000L) return saved
-        val refreshed = refreshSession(saved)
-        if (refreshed == null || !SecureSessionStore.save(context, refreshed)) {
-            SecureSessionStore.clear(context)
-            return null
-        }
+        if (saved.expiresAt > System.currentTimeMillis() + 60000L) return saved
+        val r = SupabaseHttp.request("POST", "/auth/v1/token?grant_type=refresh_token",
+            JSONObject().put("refresh_token", saved.refreshToken))
+        if (r.first !in 200..299) { SecureSessionStore.clear(context); return null }
+        val refreshed = sessionFrom(runCatching { JSONObject(r.second) }.getOrDefault(JSONObject()), saved.email)
+            ?: run { SecureSessionStore.clear(context); return null }
+        if (!SecureSessionStore.save(context, refreshed)) { SecureSessionStore.clear(context); return null }
         return refreshed
     }
-
-    private fun refreshSession(old: AuthSession): AuthSession? {
-        val response = request("/auth/v1/token?grant_type=refresh_token",
-            JSONObject().put("refresh_token", old.refreshToken))
-        if (response.first !in 200..299) return null
-        val body = runCatching { JSONObject(response.second) }.getOrNull() ?: return null
-        return sessionFrom(body, old.email, old.refreshToken)
-    }
-
     fun signOut(context: Context, session: AuthSession) {
-        try {
-            request("/auth/v1/logout", null, session.accessToken)
-        } finally {
-            SecureSessionStore.clear(context)
-        }
+        try { SupabaseHttp.request("POST", "/auth/v1/logout", token = session.accessToken) }
+        finally { SecureSessionStore.clear(context) }
     }
-
-    private fun sessionFrom(body: JSONObject, fallbackEmail: String, oldRefresh: String?): AuthSession? {
+    private fun sessionFrom(body: JSONObject, fallbackEmail: String): AuthSession? {
         val access = body.optString("access_token")
-        val refresh = body.optString("refresh_token").ifBlank { oldRefresh.orEmpty() }
-        if (access.isBlank() || refresh.isBlank()) return null
-        val email = body.optJSONObject("user")?.optString("email")?.takeIf { it.isNotBlank() } ?: fallbackEmail
-        val expiresIn = body.optLong("expires_in", 3600L)
-        return AuthSession(access, refresh, System.currentTimeMillis() + expiresIn * 1000L, email)
+        val refresh = body.optString("refresh_token")
+        val user = body.optJSONObject("user")
+        val userId = user?.optString("id").orEmpty()
+        if (access.isBlank() || refresh.isBlank() || userId.isBlank()) return null
+        val email = user?.optString("email")?.takeIf { it.isNotBlank() } ?: fallbackEmail
+        return AuthSession(access, refresh,
+            System.currentTimeMillis() + body.optLong("expires_in", 3600L) * 1000L, email, userId)
     }
+}
 
-    private fun request(path: String, payload: JSONObject?, bearerToken: String? = null): Pair<Int, String> {
-        val connection = URL(URL_BASE.trimEnd('/') + path).openConnection() as HttpURLConnection
-        return try {
-            connection.requestMethod = "POST"
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 20_000
-            connection.setRequestProperty("apikey", API_KEY)
-            connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            if (!bearerToken.isNullOrBlank()) {
-                connection.setRequestProperty("Authorization", "Bearer $bearerToken")
-            }
-            if (payload != null) {
-                connection.doOutput = true
-                connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            }
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            status to body
-        } finally {
-            connection.disconnect()
+private object SupabaseChat {
+    fun members(session: AuthSession): List<Member> {
+        val path = "/rest/v1/profiles?select=id,display_name,bio&id=neq.${session.userId}&order=display_name.asc&limit=100"
+        val r = SupabaseHttp.request("GET", path, token = session.accessToken)
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+        val arr = JSONArray(r.second)
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Member(o.optString("id"), o.optString("display_name").ifBlank { "Own Connect member" }, o.optString("bio"))
         }
     }
-
-    private fun readableError(raw: String): String {
-        val json = runCatching { JSONObject(raw) }.getOrNull()
-        val message = json?.optString("msg")?.takeIf { it.isNotBlank() }
-            ?: json?.optString("message")?.takeIf { it.isNotBlank() }
-            ?: json?.optString("error_description")?.takeIf { it.isNotBlank() }
-            ?: json?.optString("error")?.takeIf { it.isNotBlank() }
-        return when {
-            message == null -> "সংযোগে সমস্যা হয়েছে। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।"
-            message.contains("invalid login credentials", true) -> "ইমেইল অথবা পাসওয়ার্ড সঠিক নয়।"
-            message.contains("email not confirmed", true) -> "আপনার ইমেইল এখনো verify করা হয়নি। ইমেইলের verification link খুলুন।"
-            message.contains("invitation code", true) -> "Invitation Code ভুল, মেয়াদোত্তীর্ণ অথবা ইতিমধ্যে ব্যবহার করা হয়েছে।"
-            message.contains("member limit", true) -> "Own Connect-এর সদস্যসংখ্যা আপাতত পূর্ণ।"
-            message.contains("already registered", true) -> "এই ইমেইল দিয়ে আগে থেকেই অ্যাকাউন্ট আছে। Login করুন।"
-            else -> message
+    fun openDirect(session: AuthSession, targetId: String): String {
+        val r = SupabaseHttp.request("POST", "/rest/v1/rpc/create_direct_conversation",
+            JSONObject().put("target_user", targetId), session.accessToken, "return=representation")
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+        val raw = r.second.trim()
+        return if (raw.startsWith("\"")) raw.trim('"') else raw
+    }
+    fun messages(session: AuthSession, conversationId: String): List<ChatMessage> {
+        val path = "/rest/v1/messages?select=id,sender_id,body,created_at,edited_at,deleted_at" +
+            "&conversation_id=eq.$conversationId&order=created_at.asc&limit=200"
+        val r = SupabaseHttp.request("GET", path, token = session.accessToken)
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+        val arr = JSONArray(r.second)
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            ChatMessage(o.optString("id"), o.optString("sender_id"), o.optString("body"),
+                o.optString("created_at"), o.optString("edited_at").takeIf { it.isNotBlank() && it != "null" },
+                o.optString("deleted_at").takeIf { it.isNotBlank() && it != "null" })
         }
+    }
+    fun send(session: AuthSession, conversationId: String, body: String) {
+        val payload = JSONObject().put("conversation_id", conversationId)
+            .put("sender_id", session.userId).put("body", body).put("message_type", "text")
+        val r = SupabaseHttp.request("POST", "/rest/v1/messages", payload, session.accessToken, "return=minimal")
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+    }
+    fun edit(session: AuthSession, messageId: String, body: String) {
+        val id = URLEncoder.encode(messageId, "UTF-8")
+        val r = SupabaseHttp.request("PATCH", "/rest/v1/messages?id=eq.$id&sender_id=eq.${session.userId}",
+            JSONObject().put("body", body).put("edited_at", "now()"), session.accessToken, "return=minimal")
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+    }
+    fun delete(session: AuthSession, messageId: String) {
+        val id = URLEncoder.encode(messageId, "UTF-8")
+        val r = SupabaseHttp.request("DELETE", "/rest/v1/messages?id=eq.$id&sender_id=eq.${session.userId}",
+            token = session.accessToken)
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
     }
 }
 
 @Composable
 private fun OwnConnectScreen(context: Context) {
     var signUp by remember { mutableStateOf(false) }
-    var forgotPassword by remember { mutableStateOf(false) }
+    var forgot by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
@@ -248,12 +264,12 @@ private fun OwnConnectScreen(context: Context) {
     var busy by remember { mutableStateOf(false) }
     var restoring by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
-    var messageIsError by remember { mutableStateOf(false) }
+    var isError by remember { mutableStateOf(false) }
     var session by remember { mutableStateOf<AuthSession?>(null) }
 
     LaunchedEffect(Unit) {
         Thread {
-            val restored = SupabaseAuth.restoreSession(context)
+            val restored = runCatching { SupabaseAuth.restore(context) }.getOrNull()
             Handler(Looper.getMainLooper()).post {
                 session = restored
                 if (restored != null) email = restored.email
@@ -261,244 +277,321 @@ private fun OwnConnectScreen(context: Context) {
             }
         }.start()
     }
-
     fun submit() {
-        val cleanEmail = email.trim()
-        val cleanInvite = invite.trim()
+        val e = email.trim()
         when {
-            cleanEmail.isBlank() || !android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches() -> {
-                message = "সঠিক Email Address লিখুন।"; messageIsError = true; return
-            }
-            !forgotPassword && password.length < 8 -> {
-                message = "পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।"; messageIsError = true; return
-            }
-            signUp && displayName.trim().isBlank() -> {
-                message = "আপনার নাম লিখুন।"; messageIsError = true; return
-            }
-            signUp && cleanInvite.isBlank() -> {
-                message = "Invitation Code লিখুন।"; messageIsError = true; return
-            }
+            e.isBlank() || !android.util.Patterns.EMAIL_ADDRESS.matcher(e).matches() -> { message = "সঠিক Email Address লিখুন।"; isError = true; return }
+            !forgot && password.length < 8 -> { message = "পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।"; isError = true; return }
+            signUp && displayName.trim().isBlank() -> { message = "আপনার নাম লিখুন।"; isError = true; return }
+            signUp && invite.trim().isBlank() -> { message = "Invitation Code লিখুন।"; isError = true; return }
         }
-        busy = true
-        message = null
+        busy = true; message = null
         Thread {
-            val result = try {
+            val result = runCatching {
                 when {
-                    forgotPassword -> SupabaseAuth.recoverPassword(cleanEmail)
-                    signUp -> SupabaseAuth.signUp(cleanEmail, password, displayName.trim(), cleanInvite)
-                    else -> SupabaseAuth.signIn(context, cleanEmail, password)
+                    forgot -> SupabaseAuth.recoverPassword(e)
+                    signUp -> SupabaseAuth.signUp(e, password, displayName.trim(), invite.trim())
+                    else -> SupabaseAuth.signIn(context, e, password)
                 }
-            } catch (_: Exception) {
-                AuthResult(false, "সার্ভারের সঙ্গে সংযোগ করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।")
-            }
+            }.getOrElse { AuthResult(false, "সংযোগে সমস্যা হয়েছে। আবার চেষ্টা করুন।") }
             Handler(Looper.getMainLooper()).post {
-                busy = false
-                message = result.message
-                messageIsError = !result.success
+                busy = false; message = result.message; isError = !result.success
                 if (result.session != null) session = result.session
-                if (result.success && result.needsVerification) {
-                    signUp = false
-                    forgotPassword = false
-                    password = ""
-                    invite = ""
-                } else if (result.success && forgotPassword) {
-                    forgotPassword = false
-                    password = ""
-                }
+                if (result.success && result.needsVerification) { signUp = false; forgot = false; password = ""; invite = "" }
+                else if (result.success && forgot) { forgot = false; password = "" }
             }
         }.start()
     }
 
-    Box(
-        Modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(Color(0xFF14213D), Color(0xFF080D19)))
-        ).padding(horizontal = 24.dp, vertical = 28.dp)
-    ) {
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14213D), AppBg))).padding(24.dp)) {
         when {
-            restoring -> {
-                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center) {
-                    CircularProgressIndicator(color = Mint)
-                    Spacer(Modifier.height(12.dp))
-                    Text("নিরাপদ Session যাচাই হচ্ছে...", color = Color(0xFFADB9D1))
-                }
+            restoring -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                CircularProgressIndicator(color = Mint); Spacer(Modifier.height(12.dp))
+                Text("নিরাপদ Session যাচাই হচ্ছে...", color = Color.LightGray)
             }
-            session != null -> {
-                Column(
-                    Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Box(Modifier.size(76.dp).background(Brush.linearGradient(listOf(Blue, Mint)), CircleShape), contentAlignment = Alignment.Center) {
-                        Text("O", color = Color.White, fontSize = 38.sp, fontWeight = FontWeight.Black)
-                    }
-                    Spacer(Modifier.height(18.dp))
-                    Text("Welcome to Own Connect", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(10.dp))
-                    Text(session?.email.orEmpty(), color = Mint, fontSize = 14.sp)
-                    Spacer(Modifier.height(14.dp))
-                    Text("আপনি নিরাপদ Session-এ Login অবস্থায় আছেন। অ্যাপ বন্ধ করে আবার খুললেও Login বজায় থাকবে।", color = Color(0xFFADB9D1), textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(24.dp))
-                    OutlinedButton(
-                        onClick = {
-                            val current = session ?: return@OutlinedButton
-                            busy = true
-                            Thread {
-                                runCatching { SupabaseAuth.signOut(context, current) }
-                                Handler(Looper.getMainLooper()).post {
-                                    session = null
-                                    busy = false
-                                    password = ""
-                                    message = "আপনি সফলভাবে Sign out করেছেন।"
-                                    messageIsError = false
-                                }
-                            }.start()
-                        },
-                        enabled = !busy,
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = Mint, strokeWidth = 2.dp)
-                        else Text("Sign out")
-                    }
-                    if (message != null) {
-                        Spacer(Modifier.height(12.dp))
-                        Text(message.orEmpty(), color = if (messageIsError) Color(0xFFFF8B8B) else Mint, fontSize = 12.sp)
+            session != null -> ChatHomeScreen(context, session!!, onSignOut = {
+                val current = session ?: return@ChatHomeScreen
+                busy = true
+                Thread {
+                    runCatching { SupabaseAuth.signOut(context, current) }
+                    Handler(Looper.getMainLooper()).post { session = null; busy = false; message = "Sign out সফল হয়েছে।" }
+                }.start()
+            })
+            else -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Box(Modifier.size(72.dp).background(Brush.linearGradient(listOf(Blue, Mint)), CircleShape), contentAlignment = Alignment.Center) {
+                    Text("O", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Black)
+                }
+                Spacer(Modifier.height(16.dp))
+                Text("Own Connect", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text("Your people. Your private space.", color = Color(0xFFADB9D1), fontSize = 13.sp)
+                Spacer(Modifier.height(24.dp))
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color(0xF21A2740))) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text(when { signUp -> "Create your account"; forgot -> "Reset password"; else -> "Welcome back" }, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(16.dp))
+                        if (signUp) {
+                            OutlinedTextField(displayName, { displayName = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Your name") }, enabled = !busy)
+                            Spacer(Modifier.height(10.dp))
+                        }
+                        OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Email address") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), enabled = !busy)
+                        if (!forgot) {
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), singleLine = true,
+                                label = { Text("Password (min. 8 characters)") },
+                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                trailingIcon = { TextButton(onClick = { showPassword = !showPassword }) { Text(if (showPassword) "HIDE" else "SHOW") } },
+                                enabled = !busy)
+                        }
+                        if (signUp) {
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(invite, { invite = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Invitation code") }, enabled = !busy)
+                        }
+                        if (message != null) { Spacer(Modifier.height(10.dp)); Text(message!!, color = if (isError) Color(0xFFFF9090) else Mint, fontSize = 12.sp) }
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = { submit() }, Modifier.fillMaxWidth().height(50.dp), enabled = !busy) {
+                            if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                            else Text(when { signUp -> "Create account"; forgot -> "Send reset link"; else -> "Sign in" })
+                        }
+                        if (!signUp && !forgot) TextButton(onClick = { forgot = true; message = null }, Modifier.align(Alignment.End)) { Text("Forgot password?") }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            Text(when { signUp -> "Already registered?"; forgot -> "Remembered password?"; else -> "New to Own Connect?" }, color = Color.LightGray, fontSize = 12.sp)
+                            TextButton(onClick = { if (forgot) forgot = false else signUp = !signUp; message = null }) {
+                                Text(when { signUp -> "Sign in"; forgot -> "Back"; else -> "Join with invite" }, color = Mint)
+                            }
+                        }
                     }
                 }
+                Spacer(Modifier.height(18.dp))
+                Text("PRIVATE BY INVITATION  •  VERSION 0.4.0", color = Mint, fontSize = 10.sp)
             }
-            else -> {
-                Column(
-                    Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Box(
-                        Modifier.size(76.dp).background(Brush.linearGradient(listOf(Blue, Mint)), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("O", color = Color.White, fontSize = 38.sp, fontWeight = FontWeight.Black)
-                    }
-                    Spacer(Modifier.height(18.dp))
-                    Text("Own Connect", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                    Text("Your people. Your private space.", color = Color(0xFFADB9D1), fontSize = 14.sp)
-                    Spacer(Modifier.height(30.dp))
+        }
+    }
+}
 
-                    Card(
-                        Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(26.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xF21A2740))
-                    ) {
-                        Column(Modifier.padding(22.dp)) {
-                            Text(
-                                when { signUp -> "Create your account"; forgotPassword -> "Reset your password"; else -> "Welcome back" },
-                                color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                when { signUp -> "An invitation is required to join."; forgotPassword -> "We will email you a secure reset link."; else -> "Sign in to continue to your circle." },
-                                color = Color(0xFFAFBCD2), fontSize = 13.sp
-                            )
-                            Spacer(Modifier.height(20.dp))
-                            if (signUp) {
-                                OutlinedTextField(
-                                    value = displayName, onValueChange = { displayName = it },
-                                    Modifier.fillMaxWidth(), singleLine = true,
-                                    label = { Text("Your name") },
-                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                                    shape = RoundedCornerShape(14.dp), enabled = !busy
-                                )
-                                Spacer(Modifier.height(12.dp))
-                            }
-                            OutlinedTextField(
-                                value = email, onValueChange = { email = it },
-                                Modifier.fillMaxWidth(), singleLine = true,
-                                label = { Text("Email address") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, capitalization = KeyboardCapitalization.None),
-                                shape = RoundedCornerShape(14.dp), enabled = !busy
-                            )
-                            if (!forgotPassword) {
-                                Spacer(Modifier.height(12.dp))
-                                OutlinedTextField(
-                                    value = password, onValueChange = { password = it },
-                                    Modifier.fillMaxWidth(), singleLine = true,
-                                    label = { Text("Password (min. 8 characters)") },
-                                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                    trailingIcon = {
-                                        TextButton(onClick = { showPassword = !showPassword }, enabled = !busy) {
-                                            Text(if (showPassword) "HIDE" else "SHOW", color = Mint, fontSize = 10.sp)
+@Composable
+private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: () -> Unit) {
+    var members by remember { mutableStateOf<List<Member>>(emptyList()) }
+    var search by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var activeMember by remember { mutableStateOf<Member?>(null) }
+    var activeConversation by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun loadMembers() {
+        loading = true; error = null
+        Thread {
+            val result = runCatching { SupabaseChat.members(session) }
+            Handler(Looper.getMainLooper()).post {
+                loading = false
+                result.onSuccess { members = it }.onFailure { error = it.message ?: "সদস্যদের তালিকা আনা যায়নি।" }
+            }
+        }.start()
+    }
+    LaunchedEffect(session.userId) { loadMembers() }
+    if (activeMember != null && activeConversation != null) {
+        DirectChatScreen(session, activeMember!!, activeConversation!!, onBack = {
+            activeMember = null; activeConversation = null
+        })
+        return
+    }
+    Column(Modifier.fillMaxSize().background(AppBg).padding(horizontal = 18.dp, vertical = 14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).background(Brush.linearGradient(listOf(Blue, Mint)), CircleShape), contentAlignment = Alignment.Center) {
+                Text("O", color = Color.White, fontWeight = FontWeight.Black, fontSize = 24.sp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Own Connect", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(session.email, color = Color(0xFF9DAAC1), fontSize = 11.sp)
+            }
+            TextButton(onClick = onSignOut) { Text("Sign out", color = Mint) }
+        }
+        Spacer(Modifier.height(22.dp))
+        Text("Your private circle", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text("সদস্য নির্বাচন করে ব্যক্তিগত কথোপকথন শুরু করো।", color = Color(0xFF9DAAC1), fontSize = 12.sp)
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("Search members") }, shape = RoundedCornerShape(15.dp))
+        Spacer(Modifier.height(12.dp))
+        if (loading) {
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Mint) }
+        } else if (error != null) {
+            Column(Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Text(error!!, color = Color(0xFFFF9999), textAlign = TextAlign.Center)
+                TextButton(onClick = { loadMembers() }) { Text("Try again", color = Mint) }
+            }
+        } else {
+            val filtered = members.filter { it.name.contains(search, true) || it.bio.contains(search, true) }
+            if (filtered.isEmpty()) {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Text(if (members.isEmpty()) "এখনো অন্য কোনো সদস্য নেই।" else "কোনো সদস্য পাওয়া যায়নি।", color = Color(0xFF9DAAC1))
+                }
+            } else {
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    items(filtered, key = { it.id }) { member ->
+                        Row(
+                            Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(17.dp))
+                                .clickable(enabled = !busy) {
+                                    busy = true
+                                    Thread {
+                                        val result = runCatching { SupabaseChat.openDirect(session, member.id) }
+                                        Handler(Looper.getMainLooper()).post {
+                                            busy = false
+                                            result.onSuccess { activeMember = member; activeConversation = it }
+                                                .onFailure { error = it.message ?: "Chat শুরু করা যায়নি।" }
                                         }
-                                    },
-                                    shape = RoundedCornerShape(14.dp), enabled = !busy
-                                )
+                                    }.start()
+                                }.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(Modifier.size(46.dp).background(Color(0xFF263B60), CircleShape), contentAlignment = Alignment.Center) {
+                                Text(member.name.take(1).uppercase(), color = Mint, fontWeight = FontWeight.Bold, fontSize = 19.sp)
                             }
-                            if (signUp) {
-                                Spacer(Modifier.height(12.dp))
-                                OutlinedTextField(
-                                    value = invite, onValueChange = { invite = it },
-                                    Modifier.fillMaxWidth(), singleLine = true,
-                                    label = { Text("Invitation code") },
-                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
-                                    shape = RoundedCornerShape(14.dp), enabled = !busy
-                                )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(member.name, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text(member.bio.ifBlank { "Own Connect member" }, color = Color(0xFF9DAAC1), fontSize = 12.sp, maxLines = 1)
                             }
-                            if (message != null) {
-                                Spacer(Modifier.height(14.dp))
-                                Text(message.orEmpty(),
-                                    color = if (messageIsError) Color(0xFFFF8B8B) else Mint,
-                                    fontSize = 12.sp)
-                            }
-                            Spacer(Modifier.height(16.dp))
-                            Button(
-                                onClick = { submit() },
-                                Modifier.fillMaxWidth().height(52.dp),
-                                enabled = !busy,
-                                shape = RoundedCornerShape(15.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Blue)
-                            ) {
-                                if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                                else Text(when { signUp -> "Create account"; forgotPassword -> "Send reset link"; else -> "Sign in" },
-                                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                            if (!signUp && !forgotPassword) {
-                                TextButton(onClick = { forgotPassword = true; message = null }, enabled = !busy,
-                                    modifier = Modifier.align(Alignment.End)) {
-                                    Text("Forgot password?", color = Mint, fontSize = 12.sp)
-                                }
-                            }
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    when { signUp -> "Already have an account?"; forgotPassword -> "Remembered your password?"; else -> "New to Own Connect?" },
-                                    color = Color(0xFFAFBCD2), fontSize = 12.sp
-                                )
-                                TextButton(onClick = {
-                                    when {
-                                        forgotPassword -> forgotPassword = false
-                                        else -> signUp = !signUp
+                            Text("Chat  ›", color = Mint, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+        if (busy) { Spacer(Modifier.height(8.dp)); LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mint) }
+        Text("Members: ${members.size}  •  Private invitation network", Modifier.fillMaxWidth().padding(top = 10.dp),
+            color = Color(0xFF66758F), fontSize = 10.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun DirectChatScreen(session: AuthSession, member: Member, conversationId: String, onBack: () -> Unit) {
+    var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var draft by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var editTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    var editText by remember { mutableStateOf("") }
+
+    fun refresh() {
+        Thread {
+            val result = runCatching { SupabaseChat.messages(session, conversationId) }
+            Handler(Looper.getMainLooper()).post {
+                loading = false
+                result.onSuccess { messages = it }.onFailure { error = it.message ?: "Message load failed" }
+            }
+        }.start()
+    }
+    LaunchedEffect(conversationId) {
+        refresh()
+        while (true) { delay(5000); refresh() }
+    }
+    Column(Modifier.fillMaxSize().background(AppBg).padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("‹ Back", color = Mint) }
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.size(38.dp).background(Color(0xFF263B60), CircleShape), contentAlignment = Alignment.Center) {
+                Text(member.name.take(1).uppercase(), color = Mint, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(member.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Private conversation", color = Color(0xFF9DAAC1), fontSize = 11.sp)
+            }
+        }
+        HorizontalDivider(color = Color(0xFF293650))
+        if (loading && messages.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Mint) }
+        } else {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                items(messages, key = { it.id }) { msg ->
+                    val mine = msg.senderId == session.userId
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                        Column(
+                            Modifier.widthIn(max = 290.dp)
+                                .background(if (mine) Color(0xFF244A75) else CardBg, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 13.dp, vertical = 9.dp)
+                        ) {
+                            Text(if (msg.deletedAt != null) "This message was deleted" else msg.body,
+                                color = if (msg.deletedAt != null) Color(0xFFB5C0D2) else Color.White, fontSize = 14.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                                Text(formatTime(msg.createdAt) + if (msg.editedAt != null) " · edited" else "",
+                                    color = Color(0xFFB5C0D2), fontSize = 9.sp)
+                                if (mine && msg.deletedAt == null) {
+                                    Spacer(Modifier.width(6.dp))
+                                    TextButton(onClick = { editTarget = msg; editText = msg.body }, contentPadding = PaddingValues(0.dp)) {
+                                        Text("Edit", color = Mint, fontSize = 10.sp)
                                     }
-                                    message = null
-                                }, enabled = !busy) {
-                                    Text(when { signUp -> "Sign in"; forgotPassword -> "Back to login"; else -> "Join with invite" }, color = Mint)
+                                    TextButton(onClick = {
+                                        Thread {
+                                            val result = runCatching { SupabaseChat.delete(session, msg.id) }
+                                            Handler(Looper.getMainLooper()).post {
+                                                result.onSuccess { refresh() }.onFailure { error = it.message }
+                                            }
+                                        }.start()
+                                    }, contentPadding = PaddingValues(0.dp)) { Text("Delete", color = Color(0xFFFFA0A0), fontSize = 10.sp) }
                                 }
                             }
                         }
                     }
-                    Spacer(Modifier.height(20.dp))
-                    Text("●  Private by invitation", color = Mint, fontSize = 12.sp)
-                    Spacer(Modifier.height(8.dp))
-                    Text("A private messenger, built for your circle.",
-                        color = Color(0xFF74839E), fontSize = 11.sp, textAlign = TextAlign.Center)
                 }
             }
         }
-        Text(
-            "EARLY ACCESS  •  VERSION 0.3.0",
-            Modifier.align(Alignment.BottomCenter),
-            color = Color(0xFF63728D), fontSize = 9.sp, letterSpacing = 1.5.sp
+        if (error != null) {
+            Text(error!!, color = Color(0xFFFF9999), fontSize = 11.sp)
+            TextButton(onClick = { refresh() }) { Text("Retry", color = Mint) }
+        }
+        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Write a message...") },
+                shape = RoundedCornerShape(20.dp), maxLines = 4, enabled = !sending)
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = {
+                val text = draft.trim()
+                if (text.isNotEmpty() && !sending) {
+                    sending = true
+                    Thread {
+                        val result = runCatching { SupabaseChat.send(session, conversationId, text) }
+                        Handler(Looper.getMainLooper()).post {
+                            sending = false
+                            result.onSuccess { draft = ""; refresh() }.onFailure { error = it.message }
+                        }
+                    }.start()
+                }
+            }, enabled = draft.trim().isNotEmpty() && !sending, shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 17.dp, vertical = 13.dp)) {
+                if (sending) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                else Text("Send")
+            }
+        }
+        Text("Messages refresh automatically every 5 seconds", Modifier.fillMaxWidth(), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center)
+    }
+    if (editTarget != null) {
+        AlertDialog(
+            onDismissRequest = { editTarget = null },
+            title = { Text("Edit message") },
+            text = { OutlinedTextField(editText, { editText = it }, Modifier.fillMaxWidth(), maxLines = 4) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = editTarget ?: return@TextButton
+                    val newText = editText.trim()
+                    if (newText.isNotEmpty()) Thread {
+                        val result = runCatching { SupabaseChat.edit(session, target.id, newText) }
+                        Handler(Looper.getMainLooper()).post {
+                            result.onSuccess { editTarget = null; refresh() }.onFailure { error = it.message }
+                        }
+                    }.start()
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editTarget = null }) { Text("Cancel") } }
         )
     }
 }
+
+private fun formatTime(raw: String): String = runCatching {
+    val instant = java.time.Instant.parse(raw)
+    SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date.from(instant))
+}.getOrDefault("")

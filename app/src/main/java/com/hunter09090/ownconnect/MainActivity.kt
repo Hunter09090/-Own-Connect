@@ -102,7 +102,7 @@ private object SecureSessionStore {
             p.getString("refresh_token", null) ?: return null,
             p.getLong("expires_at", 0L),
             p.getString("email", null) ?: return null,
-            p.getString("user_id", null) ?: return null
+            p.getString("user_id", null).orEmpty()
         )
     }.getOrNull()
     fun clear(context: Context) { runCatching { preferences(context).edit().clear().commit() } }
@@ -176,6 +176,15 @@ private object SupabaseAuth {
     }
     fun restore(context: Context): AuthSession? {
         val saved = SecureSessionStore.load(context) ?: return null
+        if (saved.userId.isBlank()) {
+            val userResponse = SupabaseHttp.request("GET", "/auth/v1/user", token = saved.accessToken)
+            if (userResponse.first !in 200..299) { SecureSessionStore.clear(context); return null }
+            val userId = runCatching { JSONObject(userResponse.second).optString("id") }.getOrDefault("")
+            if (userId.isBlank()) { SecureSessionStore.clear(context); return null }
+            val upgraded = saved.copy(userId = userId)
+            SecureSessionStore.save(context, upgraded)
+            return upgraded
+        }
         if (saved.expiresAt > System.currentTimeMillis() + 60000L) return saved
         val r = SupabaseHttp.request("POST", "/auth/v1/token?grant_type=refresh_token",
             JSONObject().put("refresh_token", saved.refreshToken))
@@ -241,7 +250,7 @@ private object SupabaseChat {
     fun edit(session: AuthSession, messageId: String, body: String) {
         val id = URLEncoder.encode(messageId, "UTF-8")
         val r = SupabaseHttp.request("PATCH", "/rest/v1/messages?id=eq.$id&sender_id=eq.${session.userId}",
-            JSONObject().put("body", body).put("edited_at", "now()"), session.accessToken, "return=minimal")
+            JSONObject().put("body", body).put("edited_at", java.time.Instant.now().toString()), session.accessToken, "return=minimal")
         if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
     }
     fun delete(session: AuthSession, messageId: String) {

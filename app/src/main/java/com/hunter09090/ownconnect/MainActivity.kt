@@ -73,7 +73,7 @@ private data class AuthResult(
 )
 
 private data class Member(val id: String, val name: String, val bio: String, val lastSeenAt: String? = null)
-private data class InboxItem(val conversationId: String, val member: Member, val preview: String, val previewAt: String, val unread: Boolean)
+private data class InboxItem(val conversationId: String, val member: Member, val preview: String, val previewAt: String, val unread: Boolean)\nprivate data class GroupItem(val id: String, val title: String)
 private data class ChatMessage(
     val id: String, val senderId: String, val body: String,
     val createdAt: String, val editedAt: String?, val deletedAt: String?, val replyTo: String? = null
@@ -289,6 +289,36 @@ private object SupabaseChat {
         val raw = r.second.trim()
         return if (raw.startsWith("\"")) raw.trim('"') else raw
     }
+
+    fun groups(session: AuthSession): List<GroupItem> {
+        val r = SupabaseHttp.request("GET",
+            "/rest/v1/conversations?select=id,title&is_group=eq.true&order=created_at.desc",
+            token = session.accessToken)
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+        val a = JSONArray(r.second)
+        return (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            GroupItem(o.optString("id"), o.optString("title").ifBlank { "Untitled group" })
+        }
+    }
+
+    fun createGroup(session: AuthSession, title: String, memberIds: List<String>): String {
+        val ids = JSONArray()
+        memberIds.distinct().filter { it != session.userId }.forEach { ids.put(it) }
+        val payload = JSONObject().put("group_title", title.trim()).put("member_ids", ids)
+        val r = SupabaseHttp.request("POST", "/rest/v1/rpc/create_group_conversation",
+            payload, session.accessToken, "return=representation")
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+        val raw = r.second.trim()
+        return if (raw.startsWith("\"")) raw.trim('"') else raw
+    }
+
+    fun addGroupMember(session: AuthSession, conversationId: String, memberId: String) {
+        val payload = JSONObject().put("target_conversation", conversationId).put("target_user", memberId)
+        val r = SupabaseHttp.request("POST", "/rest/v1/rpc/add_group_member",
+            payload, session.accessToken, "return=minimal")
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+    }
     fun messages(session: AuthSession, conversationId: String): List<ChatMessage> {
         val path = "/rest/v1/messages?select=id,sender_id,body,created_at,edited_at,deleted_at,reply_to" +
             "&conversation_id=eq.$conversationId&order=created_at.asc&limit=200"
@@ -433,7 +463,7 @@ private fun OwnConnectScreen(context: Context) {
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Text("PRIVATE BY INVITATION  •  VERSION 0.9.0", color = Mint, fontSize = 10.sp)
+                Text("PRIVATE BY INVITATION  •  VERSION 1.0.0", color = Mint, fontSize = 10.sp)
             }
         }
     }
@@ -444,7 +474,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     var members by remember { mutableStateOf<List<Member>>(emptyList()) }
     var inbox by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
     var search by remember { mutableStateOf("") }
-    var tab by remember { mutableStateOf("inbox") }
+    var tab by remember { mutableStateOf("inbox") }\n    var groups by remember { mutableStateOf<List<GroupItem>>(emptyList()) }\n    var showCreateGroup by remember { mutableStateOf(false) }\n    var groupTitle by remember { mutableStateOf("") }\n    var selectedGroupMembers by remember { mutableStateOf<Set<String>>(emptySet()) }\n    var groupBusy by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
     var profileName by remember { mutableStateOf("") }
     var profileBio by remember { mutableStateOf("") }
@@ -459,7 +489,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         val r=runCatching { SupabaseChat.members(session) }
         Handler(Looper.getMainLooper()).post { loading=false; r.onSuccess { members=it }.onFailure { error=it.message } }
     }.start() }
-    fun loadInbox() { error=null; Thread {
+    fun loadGroups() { Thread {\n        val r=runCatching { SupabaseChat.groups(session) }\n        Handler(Looper.getMainLooper()).post { r.onSuccess { groups=it }.onFailure { error=it.message } }\n    }.start() }\n    fun loadInbox() { error=null; Thread {
         val r=runCatching { SupabaseChat.inbox(session) }
         Handler(Looper.getMainLooper()).post { r.onSuccess { inbox=it }.onFailure { error=it.message } }
     }.start() }
@@ -473,7 +503,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         }.start()
     }
     LaunchedEffect(session.userId) {
-        loadMembers(); loadInbox(); loadProfile()
+        loadMembers(); loadInbox(); loadGroups(); loadProfile()
     }
     LaunchedEffect(tab,activeConversation) { if(tab=="inbox" && activeConversation==null) while(true) { delay(12000); loadInbox() } }
     if(activeMember!=null && activeConversation!=null) {
@@ -490,7 +520,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         }
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth().background(CardBg,RoundedCornerShape(14.dp)).padding(4.dp)) {
-            listOf("inbox" to "Inbox","members" to "Members").forEach { (key,label) ->
+            listOf("inbox" to "Inbox","members" to "Members","groups" to "Groups").forEach { (key,label) ->
                 Box(Modifier.weight(1f).background(if(tab==key) Color(0xFF29476B) else Color.Transparent,RoundedCornerShape(10.dp)).clickable { tab=key }.padding(11.dp),contentAlignment=Alignment.Center) {
                     Text(label,color=if(tab==key) Mint else Color.LightGray,fontWeight=FontWeight.SemiBold)
                 }
@@ -525,6 +555,38 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                     }
                 }
             }
+        } else if (tab == "groups") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Your Groups", color=Color.White, fontSize=20.sp, fontWeight=FontWeight.Bold)
+                    Text("Private group conversations", color=Color.LightGray, fontSize=11.sp)
+                }
+                Button(onClick = { groupTitle=""; selectedGroupMembers=emptySet(); showCreateGroup=true }, enabled=!groupBusy) { Text("Create +") }
+            }
+            if (groups.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment=Alignment.Center) {
+                    Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                        Text("এখনো কোনো Group নেই", color=Color.White)
+                        Text("Create + চাপ দিয়ে প্রথম Group তৈরি করো", color=Color.LightGray, fontSize=12.sp)
+                    }
+                }
+            } else LazyColumn(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                items(groups, key={it.id}) { group ->
+                    Row(Modifier.fillMaxWidth().background(CardBg,RoundedCornerShape(15.dp))
+                        .clickable { activeMember=Member("group",group.title,"Group conversation"); activeConversation=group.id }
+                        .padding(14.dp), verticalAlignment=Alignment.CenterVertically) {
+                        Box(Modifier.size(44.dp).background(Color(0xFF263B60),CircleShape), contentAlignment=Alignment.Center) {
+                            Text("G", color=Mint, fontWeight=FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(group.title, color=Color.White, fontWeight=FontWeight.SemiBold)
+                            Text("Group chat", color=Color.LightGray, fontSize=11.sp)
+                        }
+                        Text("Open ›", color=Mint)
+                    }
+                }
+            }
         } else {
             Text("Your private circle",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)
             OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("Search members")})
@@ -555,6 +617,49 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         }
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Mint)
         Text("Private invitation network",Modifier.fillMaxWidth().padding(top=8.dp),color=Color(0xFF66758F),fontSize=10.sp,textAlign=TextAlign.Center)
+    }
+    if (showCreateGroup) {
+        AlertDialog(
+            onDismissRequest = { if (!groupBusy) showCreateGroup=false },
+            title = { Text("Create a group") },
+            text = {
+                Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(groupTitle, { groupTitle=it }, Modifier.fillMaxWidth(),
+                        label={Text("Group name")}, singleLine=true, enabled=!groupBusy)
+                    Text("Add members (optional)", color=Color.LightGray, fontSize=12.sp)
+                    if (members.isEmpty()) Text("এখনো অন্য সদস্য নেই। তুমি একাই Group তৈরি করতে পারো; পরে সদস্য যোগ করার সুবিধা আসবে।", color=Color.LightGray, fontSize=11.sp)
+                    else LazyColumn(Modifier.heightIn(max=220.dp)) {
+                        items(members, key={it.id}) { m ->
+                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                Checkbox(checked=m.id in selectedGroupMembers, onCheckedChange={ checked ->
+                                    selectedGroupMembers = if (checked) selectedGroupMembers + m.id else selectedGroupMembers - m.id
+                                }, enabled=!groupBusy)
+                                Text(m.name, color=Color.White)
+                            }
+                        }
+                    }
+                    if (error != null) Text(error!!, color=Color(0xFFFF9999), fontSize=11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled=!groupBusy && groupTitle.trim().isNotEmpty(), onClick={
+                    groupBusy=true; error=null
+                    Thread {
+                        val result=runCatching { SupabaseChat.createGroup(session, groupTitle, selectedGroupMembers.toList()) }
+                        Handler(Looper.getMainLooper()).post {
+                            groupBusy=false
+                            result.onSuccess { cid ->
+                                showCreateGroup=false
+                                groups = groups + GroupItem(cid, groupTitle.trim())
+                                activeMember=Member("group",groupTitle.trim(),"Group conversation")
+                                activeConversation=cid
+                            }.onFailure { error=it.message }
+                        }
+                    }.start()
+                }) { if(groupBusy) CircularProgressIndicator(Modifier.size(16.dp)) else Text("Create") }
+            },
+            dismissButton = { TextButton(onClick={showCreateGroup=false}, enabled=!groupBusy) { Text("Cancel") } }
+        )
     }
     if (showProfile) {
         AlertDialog(
@@ -588,7 +693,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
 }
 
 @Composable
-private fun DirectChatScreen(session: AuthSession, member: Member, conversationId: String, onBack: () -> Unit) {
+private fun DirectChatScreen(session: AuthSession, member: Member, conversationId: String, isGroup: Boolean = false, onBack: () -> Unit) {
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var draft by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
@@ -623,7 +728,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
             Spacer(Modifier.width(10.dp))
             Column {
                 Text(member.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("Private conversation", color = Color(0xFF9DAAC1), fontSize = 11.sp)
+                Text(if (isGroup) "Group conversation" else "Private conversation", color = Color(0xFF9DAAC1), fontSize = 11.sp)
             }
         }
         HorizontalDivider(color = Color(0xFF293650))
@@ -645,7 +750,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                             Text(if (msg.deletedAt != null) "This message was deleted" else msg.body,
                                 color = if (msg.deletedAt != null) Color(0xFFB5C0D2) else Color.White, fontSize = 14.sp)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-                                Text(formatTime(msg.createdAt) + (if (msg.editedAt != null) " · edited" else "") + (if (mine && peerReadAt != null && peerReadAt!! >= msg.createdAt) " · Seen" else ""),
+                                Text(formatTime(msg.createdAt) + (if (msg.editedAt != null) " · edited" else "") + (if (!isGroup && mine && peerReadAt != null && peerReadAt!! >= msg.createdAt) " · Seen" else ""),
                                     color = Color(0xFFB5C0D2), fontSize = 9.sp)
                                 if (mine && msg.deletedAt == null) {
                                     Spacer(Modifier.width(6.dp))

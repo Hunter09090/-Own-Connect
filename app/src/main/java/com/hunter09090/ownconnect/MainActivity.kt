@@ -73,7 +73,8 @@ private data class AuthResult(
 )
 
 private data class Member(val id: String, val name: String, val bio: String, val lastSeenAt: String? = null)
-private data class InboxItem(val conversationId: String, val member: Member, val preview: String, val previewAt: String, val unread: Boolean)\nprivate data class GroupItem(val id: String, val title: String)
+private data class InboxItem(val conversationId: String, val member: Member, val preview: String, val previewAt: String, val unread: Boolean)
+private data class GroupItem(val id: String, val title: String)
 private data class ChatMessage(
     val id: String, val senderId: String, val body: String,
     val createdAt: String, val editedAt: String?, val deletedAt: String?, val replyTo: String? = null
@@ -474,7 +475,12 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     var members by remember { mutableStateOf<List<Member>>(emptyList()) }
     var inbox by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
     var search by remember { mutableStateOf("") }
-    var tab by remember { mutableStateOf("inbox") }\n    var groups by remember { mutableStateOf<List<GroupItem>>(emptyList()) }\n    var showCreateGroup by remember { mutableStateOf(false) }\n    var groupTitle by remember { mutableStateOf("") }\n    var selectedGroupMembers by remember { mutableStateOf<Set<String>>(emptySet()) }\n    var groupBusy by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf("inbox") }
+    var groups by remember { mutableStateOf<List<GroupItem>>(emptyList()) }
+    var showCreateGroup by remember { mutableStateOf(false) }
+    var groupTitle by remember { mutableStateOf("") }
+    var selectedGroupMembers by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var groupBusy by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
     var profileName by remember { mutableStateOf("") }
     var profileBio by remember { mutableStateOf("") }
@@ -489,7 +495,11 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         val r=runCatching { SupabaseChat.members(session) }
         Handler(Looper.getMainLooper()).post { loading=false; r.onSuccess { members=it }.onFailure { error=it.message } }
     }.start() }
-    fun loadGroups() { Thread {\n        val r=runCatching { SupabaseChat.groups(session) }\n        Handler(Looper.getMainLooper()).post { r.onSuccess { groups=it }.onFailure { error=it.message } }\n    }.start() }\n    fun loadInbox() { error=null; Thread {
+    fun loadGroups() { Thread {
+        val r=runCatching { SupabaseChat.groups(session) }
+        Handler(Looper.getMainLooper()).post { r.onSuccess { groups=it }.onFailure { error=it.message } }
+    }.start() }
+    fun loadInbox() { error=null; Thread {
         val r=runCatching { SupabaseChat.inbox(session) }
         Handler(Looper.getMainLooper()).post { r.onSuccess { inbox=it }.onFailure { error=it.message } }
     }.start() }

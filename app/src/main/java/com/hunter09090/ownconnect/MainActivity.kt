@@ -11,6 +11,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -75,6 +77,7 @@ private data class AuthResult(
 private data class Member(val id: String, val name: String, val bio: String, val lastSeenAt: String? = null)
 private data class InboxItem(val conversationId: String, val member: Member, val preview: String, val previewAt: String, val unread: Boolean)
 private data class GroupItem(val id: String, val title: String)
+private data class GroupMember(val id: String, val name: String, val bio: String, val role: String, val joinedAt: String)
 private data class ChatMessage(
     val id: String, val senderId: String, val body: String,
     val createdAt: String, val editedAt: String?, val deletedAt: String?, val replyTo: String? = null
@@ -319,6 +322,43 @@ private object SupabaseChat {
         val r = SupabaseHttp.request("POST", "/rest/v1/rpc/add_group_member",
             payload, session.accessToken, "return=minimal")
         if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+    }
+    fun groupMembers(session: AuthSession, conversationId: String): List<GroupMember> {
+        val r = SupabaseHttp.request("POST", "/rest/v1/rpc/group_members",
+            JSONObject().put("target_conversation", conversationId), session.accessToken, "return=representation")
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+        val a = JSONArray(r.second)
+        return (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            GroupMember(o.optString("user_id"), o.optString("display_name").ifBlank { "Own Connect member" },
+                o.optString("bio"), o.optString("role"), o.optString("joined_at"))
+        }
+    }
+    private fun groupRpc(session: AuthSession, name: String, payload: JSONObject) {
+        val r = SupabaseHttp.request("POST", "/rest/v1/rpc/$name", payload, session.accessToken, "return=minimal")
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+    }
+    fun removeGroupMember(session: AuthSession, cid: String, uid: String) =
+        groupRpc(session, "remove_group_member", JSONObject().put("target_conversation",cid).put("target_user",uid))
+    fun setGroupRole(session: AuthSession, cid: String, uid: String, role: String) =
+        groupRpc(session, "set_group_member_role", JSONObject().put("target_conversation",cid).put("target_user",uid).put("new_role",role))
+    fun transferGroupOwnership(session: AuthSession, cid: String, uid: String) =
+        groupRpc(session, "transfer_group_ownership", JSONObject().put("target_conversation",cid).put("target_user",uid))
+    fun leaveGroup(session: AuthSession, cid: String) =
+        groupRpc(session, "leave_group", JSONObject().put("target_conversation",cid))
+    fun renameGroup(session: AuthSession, cid: String, title: String) =
+        groupRpc(session, "rename_group", JSONObject().put("target_conversation",cid).put("new_title",title))
+    fun deleteGroup(session: AuthSession, cid: String) =
+        groupRpc(session, "delete_group", JSONObject().put("target_conversation",cid))
+    fun memberNames(session: AuthSession, userIds: List<String>): Map<String,String> {
+        val ids = userIds.distinct().filter { it.isNotBlank() }
+        if (ids.isEmpty()) return emptyMap()
+        val r = SupabaseHttp.request("GET", "/rest/v1/profiles?select=id,display_name&id=in.(${ids.joinToString(",")})", token=session.accessToken)
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+        val a = JSONArray(r.second)
+        return (0 until a.length()).associate { i ->
+            val o=a.getJSONObject(i); o.optString("id") to o.optString("display_name").ifBlank { "Own Connect member" }
+        }
     }
     fun messages(session: AuthSession, conversationId: String): List<ChatMessage> {
         val path = "/rest/v1/messages?select=id,sender_id,body,created_at,edited_at,deleted_at,reply_to" +

@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -509,7 +510,9 @@ private fun OwnConnectScreen(context: Context) {
         }.start()
     }
 
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14213D), AppBg))).padding(24.dp)) {
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val pagePadding = if (screenWidthDp >= 600) 32.dp else 18.dp
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14213D), AppBg))).imePadding().padding(horizontal = pagePadding, vertical = 16.dp)) {
         when {
             restoring -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 CircularProgressIndicator(color = Mint); Spacer(Modifier.height(12.dp))
@@ -529,8 +532,8 @@ private fun OwnConnectScreen(context: Context) {
                 Text("Own Connect", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 Text("Your people. Your private space.", color = Color(0xFFADB9D1), fontSize = 13.sp)
                 Spacer(Modifier.height(24.dp))
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color(0xF21A2740))) {
-                    Column(Modifier.padding(20.dp)) {
+                Card(Modifier.fillMaxWidth().widthIn(max = 480.dp), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color(0xF21A2740))) {
+                    Column(Modifier.padding(if (screenWidthDp >= 600) 26.dp else 18.dp)) {
                         Text(when { signUp -> "Create your account"; forgot -> "Reset password"; else -> "Welcome back" }, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(16.dp))
                         if (signUp) {
@@ -575,6 +578,7 @@ private fun OwnConnectScreen(context: Context) {
 
 @Composable
 private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: () -> Unit) {
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
     var members by remember { mutableStateOf<List<Member>>(emptyList()) }
     var inbox by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
     var search by remember { mutableStateOf("") }
@@ -624,7 +628,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         DirectChatScreen(session,activeMember!!,activeConversation!!,isGroup = activeMember!!.id == "group") { activeMember=null; activeConversation=null; loadInbox(); loadGroups() }
         return
     }
-    Column(Modifier.fillMaxSize().background(AppBg).padding(16.dp)) {
+    Column(Modifier.fillMaxSize().background(AppBg).padding(horizontal = if (screenWidthDp >= 600) 28.dp else 12.dp, vertical = 12.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Image(painterResource(R.drawable.own_connect_logo), "Own Connect logo", Modifier.size(46.dp))
             Spacer(Modifier.width(10.dp))
@@ -958,6 +962,8 @@ private fun GroupManagementDialog(
 @Composable
 private fun DirectChatScreen(session: AuthSession, member: Member, conversationId: String, isGroup: Boolean = false, onBack: () -> Unit) {
     val context = LocalContext.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val bubbleMaxWidth = (screenWidthDp * 0.78f).coerceIn(220f, 560f).dp
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var senderNames by remember { mutableStateOf<Map<String,String>>(emptyMap()) }
     var draft by remember { mutableStateOf("") }
@@ -1000,7 +1006,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         refresh()
         while (true) { delay(5000); refresh() }
     }
-    Column(Modifier.fillMaxSize().background(AppBg).padding(horizontal = 14.dp, vertical = 10.dp)) {
+    Column(Modifier.fillMaxSize().background(AppBg).imePadding().padding(horizontal = if (screenWidthDp >= 600) 24.dp else 12.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("‹ Back", color = Mint) }
             Spacer(Modifier.width(8.dp))
@@ -1023,7 +1029,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                     val mine = msg.senderId == session.userId
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                         Column(
-                            Modifier.widthIn(max = 290.dp)
+                            Modifier.widthIn(max = bubbleMaxWidth)
                                 .clickable(enabled = msg.deletedAt == null) {
                                     if (msg.attachmentPath != null) {
                                         Thread {

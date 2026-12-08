@@ -880,6 +880,7 @@ private fun GroupManagementDialog(
 @Composable
 private fun DirectChatScreen(session: AuthSession, member: Member, conversationId: String, isGroup: Boolean = false, onBack: () -> Unit) {
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var senderNames by remember { mutableStateOf<Map<String,String>>(emptyMap()) }
     var draft by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var sending by remember { mutableStateOf(false) }
@@ -891,10 +892,13 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     fun refresh() {
         Thread {
             val result = runCatching { SupabaseChat.messages(session, conversationId) }
+            val names = result.getOrNull()?.let { msgs ->
+                runCatching { SupabaseChat.memberNames(session, msgs.map { it.senderId }) }.getOrDefault(emptyMap())
+            } ?: emptyMap()
             runCatching { SupabaseChat.markRead(session, conversationId) }
-            val peerRead = runCatching { SupabaseChat.peerReadAt(session, conversationId) }.getOrNull()
+            val peerRead = if (isGroup) null else runCatching { SupabaseChat.peerReadAt(session, conversationId) }.getOrNull()
             Handler(Looper.getMainLooper()).post {
-                loading = false; peerReadAt = peerRead
+                loading = false; peerReadAt = peerRead; senderNames = names
                 result.onSuccess { messages = it }.onFailure { error = it.message ?: "Message load failed" }
             }
         }.start()
@@ -931,6 +935,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                 .background(if (mine) Color(0xFF244A75) else CardBg, RoundedCornerShape(16.dp))
                                 .padding(horizontal = 13.dp, vertical = 9.dp)
                         ) {
+                            if (isGroup && !mine) Text(senderNames[msg.senderId] ?: "Member", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                             if (msg.replyTo != null) Text("↳ Reply to an earlier message", color = Mint, fontSize = 10.sp)
                             Text(if (msg.deletedAt != null) "This message was deleted" else msg.body,
                                 color = if (msg.deletedAt != null) Color(0xFFB5C0D2) else Color.White, fontSize = 14.sp)

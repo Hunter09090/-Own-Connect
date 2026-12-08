@@ -2,11 +2,16 @@ package com.hunter09090.ownconnect
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -80,7 +86,8 @@ private data class GroupItem(val id: String, val title: String)
 private data class GroupMember(val id: String, val name: String, val bio: String, val role: String, val joinedAt: String)
 private data class ChatMessage(
     val id: String, val senderId: String, val body: String,
-    val createdAt: String, val editedAt: String?, val deletedAt: String?, val replyTo: String? = null
+    val createdAt: String, val editedAt: String?, val deletedAt: String?, val replyTo: String? = null,
+    val messageType: String = "text", val attachmentPath: String? = null
 )
 
 private object SecureSessionStore {
@@ -361,7 +368,7 @@ private object SupabaseChat {
         }
     }
     fun messages(session: AuthSession, conversationId: String): List<ChatMessage> {
-        val path = "/rest/v1/messages?select=id,sender_id,body,created_at,edited_at,deleted_at,reply_to" +
+        val path = "/rest/v1/messages?select=id,sender_id,body,created_at,edited_at,deleted_at,reply_to,message_type,attachment_path" +
             "&conversation_id=eq.$conversationId&order=created_at.asc&limit=200"
         val r = SupabaseHttp.request("GET", path, token = session.accessToken)
         if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
@@ -371,8 +378,64 @@ private object SupabaseChat {
             ChatMessage(o.optString("id"), o.optString("sender_id"), o.optString("body"),
                 o.optString("created_at"), o.optString("edited_at").takeIf { it.isNotBlank() && it != "null" },
                 o.optString("deleted_at").takeIf { it.isNotBlank() && it != "null" },
-                o.optString("reply_to").takeIf { it.isNotBlank() && it != "null" })
+                o.optString("reply_to").takeIf { it.isNotBlank() && it != "null" },
+                o.optString("message_type", "text"),
+                o.optString("attachment_path").takeIf { it.isNotBlank() && it != "null" })
         }
+    }
+    fun uploadAttachment(context: Context, session: AuthSession, conversationId: String, uri: Uri) {
+        val resolver = context.contentResolver
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
+        val allowed = mime.startsWith("image/") || mime in setOf(
+            "application/pdf", "text/plain", "application/zip",
+            "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.ms-powerpoint", "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        )
+        if (!allowed) throw IllegalStateException("এই ফাইলের ধরন সমর্থিত নয়। ছবি, PDF, Office বা ZIP ফাইল বেছে নিন।")
+        var displayName = "attachment"
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) displayName = cursor.getString(0) ?: displayName
+        }
+        displayName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80).ifBlank { "attachment" }
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("ফাইলটি পড়া যাচ্ছে না।")
+        if (bytes.isEmpty()) throw IllegalStateException("ফাইলটি খালি।")
+        if (bytes.size > 15 * 1024 * 1024) throw IllegalStateException("সর্বোচ্চ 15 MB ফাইল পাঠানো যাবে।")
+        val ext = displayName.substringAfterLast('.', "").takeIf { it.isNotBlank() }?.let { ".$it" }.orEmpty()
+        val objectName = java.util.UUID.randomUUID().toString() + ext
+        val objectPath = "$conversationId/${session.userId}/$objectName"
+        val encodedPath = objectPath.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8") }
+        val connection = URL(SupabaseHttp.BASE.trimEnd('/') + "/storage/v1/object/own-connect-media/$encodedPath")
+            .openConnection() as HttpURLConnection
+        val uploadStatus = try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 20000
+            connection.readTimeout = 30000
+            connection.doOutput = true
+            connection.setRequestProperty("apikey", SupabaseHttp.KEY)
+            connection.setRequestProperty("Authorization", "Bearer ${session.accessToken}")
+            connection.setRequestProperty("Content-Type", mime)
+            connection.setRequestProperty("x-upsert", "false")
+            connection.outputStream.use { it.write(bytes) }
+            connection.responseCode
+        } finally { connection.disconnect() }
+        if (uploadStatus !in 200..299) throw IllegalStateException("ফাইল Upload ব্যর্থ হয়েছে (HTTP $uploadStatus)। Storage migration চালানো হয়েছে কি না দেখুন।")
+        val kind = if (mime.startsWith("image/")) "image" else "file"
+        val payload = JSONObject().put("conversation_id", conversationId)
+            .put("sender_id", session.userId).put("body", displayName)
+            .put("message_type", kind).put("attachment_path", objectPath)
+        val sent = SupabaseHttp.request("POST", "/rest/v1/messages", payload, session.accessToken, "return=minimal")
+        if (sent.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(sent.second))
+    }
+    fun signedAttachmentUrl(session: AuthSession, objectPath: String): String {
+        val encodedPath = objectPath.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8") }
+        val r = SupabaseHttp.request("POST", "/storage/v1/object/sign/own-connect-media/$encodedPath",
+            JSONObject().put("expiresIn", 3600), session.accessToken)
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+        val signed = JSONObject(r.second).optString("signedURL")
+        if (signed.isBlank()) throw IllegalStateException("Download link তৈরি করা যায়নি।")
+        return if (signed.startsWith("http")) signed else SupabaseHttp.BASE.trimEnd('/') + if (signed.startsWith("/")) signed else "/$signed"
     }
     fun send(session: AuthSession, conversationId: String, body: String, replyTo: String? = null) {
         val payload = JSONObject().put("conversation_id", conversationId)
@@ -894,6 +957,7 @@ private fun GroupManagementDialog(
 
 @Composable
 private fun DirectChatScreen(session: AuthSession, member: Member, conversationId: String, isGroup: Boolean = false, onBack: () -> Unit) {
+    val context = LocalContext.current
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var senderNames by remember { mutableStateOf<Map<String,String>>(emptyMap()) }
     var draft by remember { mutableStateOf("") }
@@ -904,6 +968,20 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     var editText by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var peerReadAt by remember { mutableStateOf<String?>(null) }
+    var uploading by remember { mutableStateOf(false) }
+    val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !uploading) {
+            uploading = true
+            error = null
+            Thread {
+                val result = runCatching { SupabaseChat.uploadAttachment(context, session, conversationId, uri) }
+                Handler(Looper.getMainLooper()).post {
+                    uploading = false
+                    result.onSuccess { refresh() }.onFailure { error = it.message ?: "Upload failed" }
+                }
+            }.start()
+        }
+    }
     fun refresh() {
         Thread {
             val result = runCatching { SupabaseChat.messages(session, conversationId) }
@@ -946,13 +1024,25 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                         Column(
                             Modifier.widthIn(max = 290.dp)
-                                .clickable(enabled = msg.deletedAt == null) { replyTarget = msg }
+                                .clickable(enabled = msg.deletedAt == null) {
+                                    if (msg.attachmentPath != null) {
+                                        Thread {
+                                            val result = runCatching { SupabaseChat.signedAttachmentUrl(session, msg.attachmentPath) }
+                                            Handler(Looper.getMainLooper()).post {
+                                                result.onSuccess { url ->
+                                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                                        .onFailure { error = "ফাইল খোলার অ্যাপ পাওয়া যায়নি।" }
+                                            }.onFailure { error = it.message }
+                                            }
+                                        }.start()
+                                    } else replyTarget = msg
+                                }
                                 .background(if (mine) Color(0xFF244A75) else CardBg, RoundedCornerShape(16.dp))
                                 .padding(horizontal = 13.dp, vertical = 9.dp)
                         ) {
                             if (isGroup && !mine) Text(senderNames[msg.senderId] ?: "Member", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                             if (msg.replyTo != null) Text("↳ Reply to an earlier message", color = Mint, fontSize = 10.sp)
-                            Text(if (msg.deletedAt != null) "This message was deleted" else msg.body,
+                            Text(if (msg.deletedAt != null) "This message was deleted" else if (msg.attachmentPath != null) (if (msg.messageType == "image") "🖼 " else "📎 ") + msg.body + "\nTap to open · Private link expires in 1 hour" else msg.body,
                                 color = if (msg.deletedAt != null) Color(0xFFB5C0D2) else Color.White, fontSize = 14.sp)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
                                 Text(formatTime(msg.createdAt) + (if (msg.editedAt != null) " · edited" else "") + (if (!isGroup && mine && peerReadAt != null && peerReadAt!! >= msg.createdAt) " · Seen" else ""),
@@ -987,8 +1077,11 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                 TextButton(onClick = { replyTarget = null }) { Text("Cancel", color = Color.LightGray) }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { attachmentPicker.launch(arrayOf("*/*")) }, enabled = !sending && !uploading,
+                shape = CircleShape, contentPadding = PaddingValues(horizontal = 13.dp, vertical = 14.dp)) { Text("＋", fontSize = 19.sp) }
+            Spacer(Modifier.width(6.dp))
             OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Write a message...") },
-                shape = RoundedCornerShape(20.dp), maxLines = 4, enabled = !sending)
+                shape = RoundedCornerShape(20.dp), maxLines = 4, enabled = !sending && !uploading)
             Spacer(Modifier.width(8.dp))
             Button(onClick = {
                 val text = draft.trim()
@@ -1002,14 +1095,19 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                         }
                     }.start()
                 }
-            }, enabled = draft.trim().isNotEmpty() && !sending, shape = CircleShape,
+            }, enabled = draft.trim().isNotEmpty() && !sending && !uploading, shape = CircleShape,
                 contentPadding = PaddingValues(horizontal = 17.dp, vertical = 13.dp)) {
                 if (sending) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
                 else Text("Send")
             }
             }
         }
-        Text("Tap a message to reply · Messages refresh automatically every 5 seconds", Modifier.fillMaxWidth(), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center)
+        if (uploading) Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(14.dp), color = Mint, strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+            Text("Uploading attachment…", color = Mint, fontSize = 10.sp)
+        }
+        Text("＋ দিয়ে ছবি/PDF/Office/ZIP পাঠান · সর্বোচ্চ 15 MB · Private link 1 ঘণ্টা কার্যকর", Modifier.fillMaxWidth(), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center)
     }
     if (editTarget != null) {
         AlertDialog(

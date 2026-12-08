@@ -76,7 +76,7 @@ private data class Member(val id: String, val name: String, val bio: String, val
 private data class InboxItem(val conversationId: String, val member: Member, val preview: String, val previewAt: String, val unread: Boolean)
 private data class ChatMessage(
     val id: String, val senderId: String, val body: String,
-    val createdAt: String, val editedAt: String?, val deletedAt: String?
+    val createdAt: String, val editedAt: String?, val deletedAt: String?, val replyTo: String? = null
 )
 
 private object SecureSessionStore {
@@ -216,7 +216,11 @@ private object SupabaseAuth {
 private object SupabaseChat {
     fun members(session: AuthSession): List<Member> {
         val path = "/rest/v1/profiles?select=id,display_name,bio,last_seen_at&id=neq.${session.userId}&order=display_name.asc&limit=100"
-        val r = SupabaseHttp.request("GET", path, token = session.accessToken)
+        var r = SupabaseHttp.request("GET", path, token = session.accessToken)
+        // Older databases may not yet have the optional presence column. Keep member search usable.
+        if (r.first !in 200..299 && r.second.contains("last_seen_at", true)) {
+            r = SupabaseHttp.request("GET", path.replace(",last_seen_at", ""), token = session.accessToken)
+        }
         if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
         val arr = JSONArray(r.second)
         return (0 until arr.length()).map { i ->
@@ -228,7 +232,8 @@ private object SupabaseChat {
     fun touchPresence(session: AuthSession) {
         val r = SupabaseHttp.request("PATCH", "/rest/v1/profiles?id=eq.${session.userId}",
             JSONObject().put("last_seen_at", java.time.Instant.now().toString()), session.accessToken, "return=minimal")
-        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+        // Presence is optional until migration 005 is applied; do not break the rest of the app.
+        if (r.first !in 200..299 && !r.second.contains("last_seen_at", true)) throw IllegalStateException(SupabaseHttp.error(r.second))
     }
     fun markRead(session: AuthSession, cid: String) {
         val r = SupabaseHttp.request("PATCH", "/rest/v1/conversation_members?conversation_id=eq.$cid&user_id=eq.${session.userId}",
@@ -252,7 +257,10 @@ private object SupabaseChat {
             if (p.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(p.second))
             val peers=JSONArray(p.second); if(peers.length()==0) continue
             val peerId=peers.getJSONObject(0).optString("user_id")
-            val pr=SupabaseHttp.request("GET", "/rest/v1/profiles?select=id,display_name,bio,last_seen_at&id=eq.$peerId&limit=1", token=session.accessToken)
+            var pr=SupabaseHttp.request("GET", "/rest/v1/profiles?select=id,display_name,bio,last_seen_at&id=eq.$peerId&limit=1", token=session.accessToken)
+            if(pr.first !in 200..299 && pr.second.contains("last_seen_at", true)) {
+                pr=SupabaseHttp.request("GET", "/rest/v1/profiles?select=id,display_name,bio&id=eq.$peerId&limit=1", token=session.accessToken)
+            }
             if(pr.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(pr.second))
             val profiles=JSONArray(pr.second); if(profiles.length()==0) continue
             val profile=profiles.getJSONObject(0)
@@ -275,7 +283,7 @@ private object SupabaseChat {
         return if (raw.startsWith("\"")) raw.trim('"') else raw
     }
     fun messages(session: AuthSession, conversationId: String): List<ChatMessage> {
-        val path = "/rest/v1/messages?select=id,sender_id,body,created_at,edited_at,deleted_at" +
+        val path = "/rest/v1/messages?select=id,sender_id,body,created_at,edited_at,deleted_at,reply_to" +
             "&conversation_id=eq.$conversationId&order=created_at.asc&limit=200"
         val r = SupabaseHttp.request("GET", path, token = session.accessToken)
         if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
@@ -284,12 +292,14 @@ private object SupabaseChat {
             val o = arr.getJSONObject(i)
             ChatMessage(o.optString("id"), o.optString("sender_id"), o.optString("body"),
                 o.optString("created_at"), o.optString("edited_at").takeIf { it.isNotBlank() && it != "null" },
-                o.optString("deleted_at").takeIf { it.isNotBlank() && it != "null" })
+                o.optString("deleted_at").takeIf { it.isNotBlank() && it != "null" },
+                o.optString("reply_to").takeIf { it.isNotBlank() && it != "null" })
         }
     }
-    fun send(session: AuthSession, conversationId: String, body: String) {
+    fun send(session: AuthSession, conversationId: String, body: String, replyTo: String? = null) {
         val payload = JSONObject().put("conversation_id", conversationId)
             .put("sender_id", session.userId).put("body", body).put("message_type", "text")
+        if (!replyTo.isNullOrBlank()) payload.put("reply_to", replyTo)
         val r = SupabaseHttp.request("POST", "/rest/v1/messages", payload, session.accessToken, "return=minimal")
         if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
     }
@@ -533,6 +543,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     var error by remember { mutableStateOf<String?>(null) }
     var editTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var editText by remember { mutableStateOf("") }
+    var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var peerReadAt by remember { mutableStateOf<String?>(null) }
     fun refresh() {
         Thread {
@@ -573,9 +584,11 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                         Column(
                             Modifier.widthIn(max = 290.dp)
+                                .clickable(enabled = msg.deletedAt == null) { replyTarget = msg }
                                 .background(if (mine) Color(0xFF244A75) else CardBg, RoundedCornerShape(16.dp))
                                 .padding(horizontal = 13.dp, vertical = 9.dp)
                         ) {
+                            if (msg.replyTo != null) Text("↳ Reply to an earlier message", color = Mint, fontSize = 10.sp)
                             Text(if (msg.deletedAt != null) "This message was deleted" else msg.body,
                                 color = if (msg.deletedAt != null) Color(0xFFB5C0D2) else Color.White, fontSize = 14.sp)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
@@ -605,7 +618,12 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
             Text(error!!, color = Color(0xFFFF9999), fontSize = 11.sp)
             TextButton(onClick = { refresh() }) { Text("Retry", color = Mint) }
         }
-        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+            if (replyTarget != null) Row(Modifier.fillMaxWidth().padding(bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Replying: ${replyTarget!!.body.take(48)}", Modifier.weight(1f), color = Mint, fontSize = 11.sp, maxLines = 1)
+                TextButton(onClick = { replyTarget = null }) { Text("Cancel", color = Color.LightGray) }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Write a message...") },
                 shape = RoundedCornerShape(20.dp), maxLines = 4, enabled = !sending)
             Spacer(Modifier.width(8.dp))
@@ -614,10 +632,10 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                 if (text.isNotEmpty() && !sending) {
                     sending = true
                     Thread {
-                        val result = runCatching { SupabaseChat.send(session, conversationId, text) }
+                        val result = runCatching { SupabaseChat.send(session, conversationId, text, replyTarget?.id) }
                         Handler(Looper.getMainLooper()).post {
                             sending = false
-                            result.onSuccess { draft = ""; refresh() }.onFailure { error = it.message }
+                            result.onSuccess { draft = ""; replyTarget = null; refresh() }.onFailure { error = it.message }
                         }
                     }.start()
                 }
@@ -626,8 +644,9 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                 if (sending) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
                 else Text("Send")
             }
+            }
         }
-        Text("Messages refresh automatically every 5 seconds", Modifier.fillMaxWidth(), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center)
+        Text("Tap a message to reply · Messages refresh automatically every 5 seconds", Modifier.fillMaxWidth(), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center)
     }
     if (editTarget != null) {
         AlertDialog(

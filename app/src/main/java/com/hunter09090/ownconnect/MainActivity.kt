@@ -518,6 +518,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     var tab by remember { mutableStateOf("inbox") }
     var groups by remember { mutableStateOf<List<GroupItem>>(emptyList()) }
     var showCreateGroup by remember { mutableStateOf(false) }
+    var managingGroup by remember { mutableStateOf<GroupItem?>(null) }
     var groupTitle by remember { mutableStateOf("") }
     var selectedGroupMembers by remember { mutableStateOf<Set<String>>(emptySet()) }
     var groupBusy by remember { mutableStateOf(false) }
@@ -623,7 +624,6 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
             } else LazyColumn(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 items(groups, key={it.id}) { group ->
                     Row(Modifier.fillMaxWidth().background(CardBg,RoundedCornerShape(15.dp))
-                        .clickable { activeMember=Member("group",group.title,"Group conversation"); activeConversation=group.id }
                         .padding(14.dp), verticalAlignment=Alignment.CenterVertically) {
                         Box(Modifier.size(44.dp).background(Color(0xFF263B60),CircleShape), contentAlignment=Alignment.Center) {
                             Text("G", color=Mint, fontWeight=FontWeight.Bold)
@@ -633,7 +633,12 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                             Text(group.title, color=Color.White, fontWeight=FontWeight.SemiBold)
                             Text("Group chat", color=Color.LightGray, fontSize=11.sp)
                         }
-                        Text("Open ›", color=Mint)
+                        Column(horizontalAlignment=Alignment.End) {
+                            TextButton(onClick={ managingGroup=group }) { Text("Manage", color=Mint) }
+                            TextButton(onClick={
+                                activeMember=Member("group",group.title,"Group conversation"); activeConversation=group.id
+                            }) { Text("Open ›", color=Mint) }
+                        }
                     }
                 }
             }
@@ -667,6 +672,24 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         }
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Mint)
         Text("Private invitation network",Modifier.fillMaxWidth().padding(top=8.dp),color=Color(0xFF66758F),fontSize=10.sp,textAlign=TextAlign.Center)
+    }
+    if (managingGroup != null) {
+        GroupManagementDialog(
+            session = session,
+            group = managingGroup!!,
+            availableMembers = members,
+            onClose = { managingGroup = null },
+            onChanged = { updated ->
+                groups = groups.map { if (it.id == updated.id) updated else it }
+                managingGroup = updated
+                loadGroups()
+            },
+            onRemoved = { removedId ->
+                groups = groups.filterNot { it.id == removedId }
+                managingGroup = null
+                if (activeConversation == removedId) { activeConversation = null; activeMember = null }
+            }
+        )
     }
     if (showCreateGroup) {
         AlertDialog(
@@ -740,6 +763,118 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
             dismissButton = { TextButton(onClick = { showProfile = false }, enabled = !profileSaving) { Text("Cancel") } }
         )
     }
+}
+
+@Composable
+private fun GroupManagementDialog(
+    session: AuthSession,
+    group: GroupItem,
+    availableMembers: List<Member>,
+    onClose: () -> Unit,
+    onChanged: (GroupItem) -> Unit,
+    onRemoved: (String) -> Unit
+) {
+    var groupMembers by remember(group.id) { mutableStateOf<List<GroupMember>>(emptyList()) }
+    var title by remember(group.id) { mutableStateOf(group.title) }
+    var loading by remember(group.id) { mutableStateOf(true) }
+    var busy by remember(group.id) { mutableStateOf(false) }
+    var error by remember(group.id) { mutableStateOf<String?>(null) }
+    fun reload() {
+        loading = true
+        Thread {
+            val r = runCatching { SupabaseChat.groupMembers(session, group.id) }
+            Handler(Looper.getMainLooper()).post {
+                loading = false
+                r.onSuccess { groupMembers = it }.onFailure { error = it.message }
+            }
+        }.start()
+    }
+    fun perform(action: () -> Unit, after: () -> Unit = { reload() }) {
+        if (busy) return
+        busy = true; error = null
+        Thread {
+            val r = runCatching { action() }
+            Handler(Looper.getMainLooper()).post {
+                busy = false
+                r.onSuccess { after() }.onFailure { error = it.message ?: "Action failed" }
+            }
+        }.start()
+    }
+    LaunchedEffect(group.id) { reload() }
+    val myRole = groupMembers.firstOrNull { it.id == session.userId }?.role
+    val inGroupIds = groupMembers.map { it.id }.toSet()
+    val candidates = availableMembers.filter { it.id !in inGroupIds }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text("Manage group") },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Group name") }, enabled = !busy && (myRole == "owner" || myRole == "admin"))
+                if (myRole == "owner" || myRole == "admin") {
+                    TextButton(enabled = !busy && title.trim().length >= 2 && title.trim() != group.title,
+                        onClick = { perform({ SupabaseChat.renameGroup(session, group.id, title) }) {
+                            onChanged(group.copy(title = title.trim()))
+                        } }) { Text("Save group name") }
+                }
+                HorizontalDivider()
+                Text("Members (\${groupMembers.size})", color = Mint, fontWeight = FontWeight.Bold)
+                if (loading) CircularProgressIndicator(Modifier.size(22.dp), color = Mint)
+                else groupMembers.forEach { gm ->
+                    Column(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(10.dp)).padding(9.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(gm.name + if (gm.id == session.userId) " (You)" else "", color = Color.White)
+                                Text(gm.role.uppercase(), color = Color.LightGray, fontSize = 10.sp)
+                            }
+                            if (gm.id != session.userId) {
+                                if (myRole == "owner" && gm.role != "owner") {
+                                    TextButton(enabled = !busy, onClick = {
+                                        perform({ SupabaseChat.setGroupRole(session, group.id, gm.id, if (gm.role == "admin") "member" else "admin") })
+                                    }) { Text(if (gm.role == "admin") "Make member" else "Make admin", color = Mint, fontSize = 10.sp) }
+                                    TextButton(enabled = !busy, onClick = {
+                                        perform({ SupabaseChat.transferGroupOwnership(session, group.id, gm.id) })
+                                    }) { Text("Transfer owner", color = Mint, fontSize = 10.sp) }
+                                }
+                                if (myRole == "owner" || (myRole == "admin" && gm.role == "member")) {
+                                    TextButton(enabled = !busy, onClick = {
+                                        perform({ SupabaseChat.removeGroupMember(session, group.id, gm.id) })
+                                    }) { Text("Remove", color = Color(0xFFFF9999), fontSize = 10.sp) }
+                                }
+                            }
+                        }
+                    }
+                }
+                if ((myRole == "owner" || myRole == "admin") && candidates.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text("Add members", color = Mint, fontWeight = FontWeight.Bold)
+                    candidates.forEach { candidate ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(candidate.name, Modifier.weight(1f), color = Color.White)
+                            TextButton(enabled = !busy, onClick = {
+                                perform({ SupabaseChat.addGroupMember(session, group.id, candidate.id) })
+                            }) { Text("Add", color = Mint) }
+                        }
+                    }
+                }
+                if (error != null) Text(error!!, color = Color(0xFFFF9999), fontSize = 11.sp)
+                if (myRole != "owner" && myRole != null) {
+                    TextButton(enabled = !busy, onClick = {
+                        perform({ SupabaseChat.leaveGroup(session, group.id) }, { onRemoved(group.id) })
+                    }) { Text("Leave group", color = Color(0xFFFF9999)) }
+                }
+                if (myRole == "owner") {
+                    TextButton(enabled = !busy, onClick = {
+                        perform({ SupabaseChat.deleteGroup(session, group.id) }, { onRemoved(group.id) })
+                    }) { Text("Delete group permanently", color = Color(0xFFFF7777)) }
+                    Text("Transfer ownership before leaving. Deleting a group permanently removes its messages.", color = Color.LightGray, fontSize = 10.sp)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose, enabled = !busy) { Text("Done") } },
+        dismissButton = { if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Mint) }
+    )
 }
 
 @Composable

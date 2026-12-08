@@ -85,7 +85,7 @@ begin
   if auth.uid() is null then raise exception 'Authentication required.'; end if;
   select cm.role into caller_role from public.conversation_members cm
     where cm.conversation_id=target_conversation and cm.user_id=auth.uid();
-  if caller_role <> 'owner' then raise exception 'Only the group owner can change admin roles.'; end if;
+  if caller_role is distinct from 'owner' then raise exception 'Only the group owner can change admin roles.'; end if;
   if new_role not in ('admin','member') then raise exception 'Role must be admin or member.'; end if;
   select cm.role into target_role from public.conversation_members cm
     where cm.conversation_id=target_conversation and cm.user_id=target_user;

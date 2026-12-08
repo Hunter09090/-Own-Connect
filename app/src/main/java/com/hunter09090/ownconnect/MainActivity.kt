@@ -558,7 +558,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     }
     LaunchedEffect(tab,activeConversation) { if(tab=="inbox" && activeConversation==null) while(true) { delay(12000); loadInbox() } }
     if(activeMember!=null && activeConversation!=null) {
-        DirectChatScreen(session,activeMember!!,activeConversation!!) { activeMember=null; activeConversation=null; loadInbox() }
+        DirectChatScreen(session,activeMember!!,activeConversation!!,isGroup = activeMember!!.id == "group") { activeMember=null; activeConversation=null; loadInbox(); loadGroups() }
         return
     }
     Column(Modifier.fillMaxSize().background(AppBg).padding(16.dp)) {
@@ -819,7 +819,7 @@ private fun GroupManagementDialog(
                         } }) { Text("Save group name") }
                 }
                 HorizontalDivider()
-                Text("Members (\${groupMembers.size})", color = Mint, fontWeight = FontWeight.Bold)
+                Text("Members (${groupMembers.size})", color = Mint, fontWeight = FontWeight.Bold)
                 if (loading) CircularProgressIndicator(Modifier.size(22.dp), color = Mint)
                 else groupMembers.forEach { gm ->
                     Column(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(10.dp)).padding(9.dp)) {

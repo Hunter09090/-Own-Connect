@@ -1619,9 +1619,9 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                         }
                                     }
                                 }
-                                Row(Modifier.fillMaxWidth().padding(top = 1.dp), horizontalArrangement = Arrangement.Start,
+                                Row(Modifier.fillMaxWidth().padding(top = 1.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.Start,
                                     verticalAlignment = Alignment.CenterVertically) {
-                                    listOf("👍", "❤️", "😂").forEach { emoji ->
+                                    listOf("👍", "❤️", "😂", "😮", "😢", "🔥").forEach { emoji ->
                                         TextButton(onClick = {
                                             Thread {
                                                 val result = runCatching { SupabaseChat.toggleReaction(session, conversationId, msg.id, emoji) }
@@ -1645,7 +1645,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                             val result = runCatching { SupabaseChat.forwardTargets(session) }
                                             Handler(Looper.getMainLooper()).post {
                                                 forwardingBusy = false
-                                                result.onSuccess { forwardTargets = it }.onFailure { forwardingError = it.message }
+                                                result.onSuccess { forwardTargets = it.filter { target -> target.id != conversationId } }.onFailure { forwardingError = it.message }
                                             }
                                         }.start()
                                     }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {

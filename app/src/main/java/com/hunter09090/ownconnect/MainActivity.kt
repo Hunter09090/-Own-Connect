@@ -1,6 +1,8 @@
 package com.hunter09090.ownconnect
 
 import android.content.Context
+import android.media.MediaPlayer
+import android.media.MediaRecorder
 import android.content.SharedPreferences
 import android.content.Intent
 import android.net.Uri
@@ -426,6 +428,35 @@ private object SupabaseChat {
         val payload = JSONObject().put("conversation_id", conversationId)
             .put("sender_id", session.userId).put("body", displayName)
             .put("message_type", kind).put("attachment_path", objectPath)
+        val sent = SupabaseHttp.request("POST", "/rest/v1/messages", payload, session.accessToken, "return=minimal")
+        if (sent.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(sent.second))
+    }
+    fun uploadVoiceMessage(session: AuthSession, conversationId: String, file: java.io.File, durationSeconds: Int) {
+        val bytes = file.readBytes()
+        if (bytes.isEmpty()) throw IllegalStateException("Voice recording খালি।")
+        if (bytes.size > 15 * 1024 * 1024) throw IllegalStateException("Voice message 15 MB-এর বেশি হতে পারবে না।")
+        val objectName = java.util.UUID.randomUUID().toString() + ".m4a"
+        val objectPath = "$conversationId/${session.userId}/$objectName"
+        val encodedPath = objectPath.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8") }
+        val connection = URL(SupabaseHttp.BASE.trimEnd('/') + "/storage/v1/object/own-connect-media/$encodedPath")
+            .openConnection() as HttpURLConnection
+        val uploadStatus = try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 20000
+            connection.readTimeout = 30000
+            connection.doOutput = true
+            connection.setRequestProperty("apikey", SupabaseHttp.KEY)
+            connection.setRequestProperty("Authorization", "Bearer ${session.accessToken}")
+            connection.setRequestProperty("Content-Type", "audio/mp4")
+            connection.setRequestProperty("x-upsert", "false")
+            connection.outputStream.use { it.write(bytes) }
+            connection.responseCode
+        } finally { connection.disconnect() }
+        if (uploadStatus !in 200..299) throw IllegalStateException("Voice upload ব্যর্থ হয়েছে (HTTP $uploadStatus)। Supabase migration 012 যাচাই করুন।")
+        val payload = JSONObject().put("conversation_id", conversationId)
+            .put("sender_id", session.userId)
+            .put("body", "Voice message · ${durationSeconds}s")
+            .put("message_type", "voice").put("attachment_path", objectPath)
         val sent = SupabaseHttp.request("POST", "/rest/v1/messages", payload, session.accessToken, "return=minimal")
         if (sent.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(sent.second))
     }
@@ -989,6 +1020,116 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         }.start()
     }
     var uploading by remember { mutableStateOf(false) }
+    var recording by remember { mutableStateOf(false) }
+    var recordingSeconds by remember { mutableIntStateOf(0) }
+    var recordingPath by remember { mutableStateOf<String?>(null) }
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var voiceUploading by remember { mutableStateOf(false) }
+    var playingMessageId by remember { mutableStateOf<String?>(null) }
+    var voicePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    val startRecording: () -> Unit = {
+        try {
+            val output = java.io.File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+            val newRecorder = MediaRecorder()
+            newRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            newRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            newRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            newRecorder.setAudioEncodingBitRate(64000)
+            newRecorder.setAudioSamplingRate(44100)
+            newRecorder.setMaxFileSize(15L * 1024L * 1024L)
+            newRecorder.setOutputFile(output.absolutePath)
+            newRecorder.prepare()
+            newRecorder.start()
+            recorder = newRecorder
+            recordingPath = output.absolutePath
+            recordingSeconds = 0
+            recording = true
+            error = null
+        } catch (e: Exception) {
+            runCatching { recorder?.release() }
+            recorder = null
+            recording = false
+            error = "রেকর্ডিং শুরু হয়নি: ${e.message ?: "Microphone সমস্যা"}"
+        }
+    }
+    val stopRecording: () -> Unit = {
+        val activeRecorder = recorder
+        val path = recordingPath
+        recorder = null
+        recording = false
+        recordingPath = null
+        if (activeRecorder != null && path != null) {
+            val stopped = runCatching { activeRecorder.stop() }.isSuccess
+            runCatching { activeRecorder.reset(); activeRecorder.release() }
+            val file = java.io.File(path)
+            if (stopped && file.exists() && file.length() > 1000L) {
+                voiceUploading = true
+                val duration = recordingSeconds.coerceAtLeast(1)
+                Thread {
+                    val result = runCatching { SupabaseChat.uploadVoiceMessage(session, conversationId, file, duration) }
+                    file.delete()
+                    Handler(Looper.getMainLooper()).post {
+                        voiceUploading = false
+                        result.onSuccess { refresh() }.onFailure { error = it.message ?: "Voice upload ব্যর্থ" }
+                    }
+                }.start()
+            } else {
+                file.delete()
+                error = "রেকর্ডিং পাওয়া যায়নি। একটু বেশি সময় ধরে রেকর্ড করুন।"
+            }
+        }
+    }
+    val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startRecording() else error = "Voice পাঠাতে Microphone permission চালু করতে হবে।"
+    }
+    val playVoice: (ChatMessage) -> Unit = { message ->
+        if (playingMessageId == message.id) {
+            runCatching { voicePlayer?.stop() }
+            runCatching { voicePlayer?.release() }
+            voicePlayer = null
+            playingMessageId = null
+        } else {
+            runCatching { voicePlayer?.release() }
+            voicePlayer = null
+            playingMessageId = message.id
+            Thread {
+                val result = runCatching {
+                    val path = message.attachmentPath ?: throw IllegalStateException("Voice file missing")
+                    val url = SupabaseChat.signedAttachmentUrl(session, path)
+                    val player = MediaPlayer()
+                    player.setDataSource(url)
+                    player.setOnCompletionListener {
+                        it.release()
+                        Handler(Looper.getMainLooper()).post {
+                            if (playingMessageId == message.id) { voicePlayer = null; playingMessageId = null }
+                        }
+                    }
+                    player.prepare()
+                    player.start()
+                    player
+                }
+                Handler(Looper.getMainLooper()).post {
+                    result.onSuccess { voicePlayer = it }
+                        .onFailure { playingMessageId = null; error = "Voice চালানো যায়নি: ${it.message}" }
+                }
+            }.start()
+        }
+    }
+    LaunchedEffect(recording) {
+        while (recording && recordingSeconds < 120) {
+            delay(1000)
+            recordingSeconds += 1
+        }
+        if (recording && recordingSeconds >= 120) stopRecording()
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { recorder?.stop() }
+            runCatching { recorder?.release() }
+            runCatching { voicePlayer?.release() }
+        }
+    }
     val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && !uploading) {
             uploading = true
@@ -1030,7 +1171,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                         Column(
                             Modifier.widthIn(max = bubbleMaxWidth)
-                                .clickable(enabled = msg.deletedAt == null) {
+                                .clickable(enabled = msg.deletedAt == null && msg.messageType != "voice") {
                                     if (msg.attachmentPath != null) {
                                         Thread {
                                             val result = runCatching { SupabaseChat.signedAttachmentUrl(session, msg.attachmentPath) }
@@ -1038,7 +1179,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                                 result.onSuccess { url ->
                                                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                                                         .onFailure { error = "ফাইল খোলার অ্যাপ পাওয়া যায়নি।" }
-                                            }.onFailure { error = it.message }
+                                                }.onFailure { error = it.message }
                                             }
                                         }.start()
                                     } else replyTarget = msg
@@ -1048,8 +1189,22 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                         ) {
                             if (isGroup && !mine) Text(senderNames[msg.senderId] ?: "Member", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                             if (msg.replyTo != null) Text("↳ Reply to an earlier message", color = Mint, fontSize = 10.sp)
-                            Text(if (msg.deletedAt != null) "This message was deleted" else if (msg.attachmentPath != null) (if (msg.messageType == "image") "🖼 " else "📎 ") + msg.body + "\nTap to open · Private link expires in 1 hour" else msg.body,
-                                color = if (msg.deletedAt != null) Color(0xFFB5C0D2) else Color.White, fontSize = 14.sp)
+                            if (msg.messageType == "voice" && msg.attachmentPath != null && msg.deletedAt == null) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Button(onClick = { playVoice(msg) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = AppBg)) {
+                                        Text(if (playingMessageId == msg.id) "Ⅱ" else "▶", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Column {
+                                        Text("Voice message", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(msg.body.substringAfter("·").trim().ifBlank { "Audio" }, color = Color(0xFFB5C0D2), fontSize = 10.sp)
+                                    }
+                                }
+                            } else {
+                                Text(if (msg.deletedAt != null) "This message was deleted" else if (msg.attachmentPath != null) (if (msg.messageType == "image") "🖼 " else "📎 ") + msg.body + "\nTap to open · Private link expires in 1 hour" else msg.body,
+                                    color = if (msg.deletedAt != null) Color(0xFFB5C0D2) else Color.White, fontSize = 14.sp)
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
                                 Text(formatTime(msg.createdAt) + (if (msg.editedAt != null) " · edited" else "") + (if (!isGroup && mine && peerReadAt != null && peerReadAt!! >= msg.createdAt) " · Seen" else ""),
                                     color = Color(0xFFB5C0D2), fontSize = 9.sp)
@@ -1082,38 +1237,55 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                 Text("Replying: ${replyTarget!!.body.take(48)}", Modifier.weight(1f), color = Mint, fontSize = 11.sp, maxLines = 1)
                 TextButton(onClick = { replyTarget = null }) { Text("Cancel", color = Color.LightGray) }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { attachmentPicker.launch(arrayOf("*/*")) }, enabled = !sending && !uploading,
-                shape = CircleShape, contentPadding = PaddingValues(horizontal = 13.dp, vertical = 14.dp)) { Text("＋", fontSize = 19.sp) }
-            Spacer(Modifier.width(6.dp))
-            OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Write a message...") },
-                shape = RoundedCornerShape(20.dp), maxLines = 4, enabled = !sending && !uploading)
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = {
-                val text = draft.trim()
-                if (text.isNotEmpty() && !sending) {
-                    sending = true
-                    Thread {
-                        val result = runCatching { SupabaseChat.send(session, conversationId, text, replyTarget?.id) }
-                        Handler(Looper.getMainLooper()).post {
-                            sending = false
-                            result.onSuccess { draft = ""; replyTarget = null; refresh() }.onFailure { error = it.message }
-                        }
-                    }.start()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(onClick = { attachmentPicker.launch(arrayOf("*/*")) }, enabled = !sending && !uploading && !recording && !voiceUploading,
+                    modifier = Modifier.size(44.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp)) {
+                    Text("＋", fontSize = 20.sp)
                 }
-            }, enabled = draft.trim().isNotEmpty() && !sending && !uploading, shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 17.dp, vertical = 13.dp)) {
-                if (sending) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                else Text("Send")
-            }
+                OutlinedButton(
+                    onClick = { if (recording) stopRecording() else microphonePermission.launch(android.Manifest.permission.RECORD_AUDIO) },
+                    enabled = !sending && !uploading && !voiceUploading,
+                    modifier = Modifier.size(44.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = if (recording) Color(0xFFFF7777) else Mint)
+                ) { Text(if (recording) "■" else "Mic", fontSize = if (recording) 18.sp else 12.sp, fontWeight = FontWeight.Bold) }
+                OutlinedTextField(
+                    value = draft, onValueChange = { draft = it },
+                    modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                    placeholder = { Text("Message", maxLines = 1, fontSize = 13.sp) },
+                    shape = RoundedCornerShape(18.dp), maxLines = 2, singleLine = false,
+                    enabled = !sending && !uploading && !recording && !voiceUploading,
+                    textStyle = LocalTextStyle.current.copy(fontSize = 14.sp)
+                )
+                Button(onClick = {
+                    val text = draft.trim()
+                    if (text.isNotEmpty() && !sending) {
+                        sending = true
+                        Thread {
+                            val result = runCatching { SupabaseChat.send(session, conversationId, text, replyTarget?.id) }
+                            Handler(Looper.getMainLooper()).post {
+                                sending = false
+                                result.onSuccess { draft = ""; replyTarget = null; refresh() }.onFailure { error = it.message }
+                            }
+                        }.start()
+                    }
+                }, enabled = draft.trim().isNotEmpty() && !sending && !uploading && !recording && !voiceUploading,
+                    shape = CircleShape, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 13.dp),
+                    modifier = Modifier.height(48.dp)) {
+                    if (sending) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                    else Text("➤", fontSize = 17.sp)
+                }
             }
         }
-        if (uploading) Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(14.dp), color = Mint, strokeWidth = 2.dp)
+        if (recording || voiceUploading || uploading) Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!recording) CircularProgressIndicator(Modifier.size(14.dp), color = Mint, strokeWidth = 2.dp)
             Spacer(Modifier.width(8.dp))
-            Text("Uploading attachment…", color = Mint, fontSize = 10.sp)
+            Text(
+                when { recording -> "● Recording · ${recordingSeconds}s / 120s · ■ চাপলে পাঠানো হবে"; voiceUploading -> "Voice upload হচ্ছে…"; else -> "Attachment upload হচ্ছে…" },
+                color = if (recording) Color(0xFFFF8888) else Mint, fontSize = 10.sp
+            )
         }
-        Text("＋ দিয়ে ছবি/PDF/Office/ZIP পাঠান · সর্বোচ্চ 15 MB · Private link 1 ঘণ্টা কার্যকর", Modifier.fillMaxWidth(), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center)
+        Text("Mic দিয়ে ভয়েস রেকর্ড · সর্বোচ্চ ২ মিনিট | ＋ দিয়ে ছবি/PDF/Office/ZIP · সর্বোচ্চ 15 MB",
+            Modifier.fillMaxWidth(), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center)
     }
     if (editTarget != null) {
         AlertDialog(

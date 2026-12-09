@@ -26,6 +26,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1193,7 +1198,11 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Button(onClick = { playVoice(msg) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = AppBg)) {
-                                        Text(if (playingMessageId == msg.id) "Ⅱ" else "▶", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                        Icon(
+                                            imageVector = if (playingMessageId == msg.id) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                            contentDescription = if (playingMessageId == msg.id) "Pause voice" else "Play voice",
+                                            modifier = Modifier.size(22.dp)
+                                        )
                                     }
                                     Spacer(Modifier.width(8.dp))
                                     Column {
@@ -1247,7 +1256,13 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                     enabled = !sending && !uploading && !voiceUploading,
                     modifier = Modifier.size(44.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = if (recording) Color(0xFFFF7777) else Mint)
-                ) { Text(if (recording) "■" else "Mic", fontSize = if (recording) 18.sp else 12.sp, fontWeight = FontWeight.Bold) }
+                ) {
+                    Icon(
+                        imageVector = if (recording) Icons.Filled.Stop else Icons.Filled.Mic,
+                        contentDescription = if (recording) "Stop recording and send" else "Record voice message",
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
                 OutlinedTextField(
                     value = draft, onValueChange = { draft = it },
                     modifier = Modifier.weight(1f).heightIn(min = 50.dp),

@@ -661,7 +661,7 @@ private fun OwnConnectScreen(context: Context) {
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Text("PRIVATE BY INVITATION  •  VERSION 1.5.0", color = Mint, fontSize = 10.sp)
+                Text("PRIVATE BY INVITATION  •  VERSION 1.6.0", color = Mint, fontSize = 10.sp)
             }
         }
     }

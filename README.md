@@ -2,7 +2,7 @@
 
 Private, invitation-only Android messenger project.
 
-## Current project status (v1.5.0)
+## Current project status (v1.6.0)
 
 - Invitation-based email registration, email verification, login, password recovery, and encrypted local session storage.
 - Member directory with search and editable personal display name and bio.
@@ -13,7 +13,8 @@ Private, invitation-only Android messenger project.
 - Group management: add/remove members, promote/demote admins, transfer ownership, rename groups, leave groups, and owner-only group deletion.
 - Group messages display the sender's profile name.
 - Private image and file sharing (images, PDF, Office documents, ZIP; 15 MB maximum) using authenticated Supabase Storage and expiring signed links; images preview inside chat.
-- Voice notes with waveform-style display, playback progress/seeking, 1x/1.5x/2x speed, cancel-before-send and upload state.
+- Voice notes with waveform-style display, playback progress/seeking, 1x/1.5x/2x speed, explicit Send and Cancel controls during recording, and upload state.
+- Refreshed dark premium UI across authentication, home navigation, inbox search, conversation headers, message bubbles and the responsive chat composer.
 - Private profile photo upload, avatar display, and last-seen/online status based on periodic presence updates.
 - Android local notifications for incoming messages while the app process is running in the background; message polling continues while the app is active.
 - True remote push notifications when the app is fully closed, voice/video calls, and end-to-end encryption are not enabled yet.

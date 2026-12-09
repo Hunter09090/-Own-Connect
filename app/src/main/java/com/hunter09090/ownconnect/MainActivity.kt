@@ -667,6 +667,12 @@ private fun OwnConnectScreen(context: Context) {
 @Composable
 private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: () -> Unit) {
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     var members by remember { mutableStateOf<List<Member>>(emptyList()) }
     var inbox by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
     var search by remember { mutableStateOf("") }
@@ -680,6 +686,8 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     var showProfile by remember { mutableStateOf(false) }
     var profileName by remember { mutableStateOf("") }
     var profileBio by remember { mutableStateOf("") }
+    var profileAvatarPath by remember { mutableStateOf<String?>(null) }
+    var profileAvatarBusy by remember { mutableStateOf(false) }
     var profileSaving by remember { mutableStateOf(false) }
     var profileError by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -697,19 +705,45 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     }.start() }
     fun loadInbox() { error=null; Thread {
         val r=runCatching { SupabaseChat.inbox(session) }
-        Handler(Looper.getMainLooper()).post { r.onSuccess { inbox=it }.onFailure { error=it.message } }
+        Handler(Looper.getMainLooper()).post {
+            r.onSuccess { fresh ->
+                val previous = inbox.associateBy { it.conversationId }
+                fresh.forEach { item ->
+                    val old = previous[item.conversationId]
+                    if (old != null && item.lastSenderId != session.userId && item.previewAt.isNotBlank() && item.previewAt > old.previewAt) showIncomingNotification(context, item)
+                }
+                inbox = fresh
+            }.onFailure { error=it.message }
+        }
     }.start() }
     fun loadProfile() {
         Thread {
             val result = runCatching { SupabaseChat.myProfile(session) }
             Handler(Looper.getMainLooper()).post {
-                result.onSuccess { profileName = it.name; profileBio = it.bio }
+                result.onSuccess { profileName = it.name; profileBio = it.bio; profileAvatarPath = it.avatarPath }
                     .onFailure { profileError = it.message }
             }
         }.start()
     }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !profileAvatarBusy) {
+            profileAvatarBusy = true; profileError = null
+            Thread {
+                val result = runCatching { SupabaseChat.uploadAvatar(context, session, uri) }
+                Handler(Looper.getMainLooper()).post {
+                    profileAvatarBusy = false
+                    result.onSuccess { profileAvatarPath = it; loadMembers(); loadInbox() }
+                        .onFailure { profileError = it.message ?: "Avatar upload ব্যর্থ" }
+                }
+            }.start()
+        }
+    }
     LaunchedEffect(session.userId) {
         loadMembers(); loadInbox(); loadGroups(); loadProfile()
+        while (true) {
+            Thread { runCatching { SupabaseChat.touchPresence(session) } }.start()
+            delay(60000)
+        }
     }
     LaunchedEffect(tab,activeConversation) { if(tab=="inbox" && activeConversation==null) while(true) { delay(12000); loadInbox() } }
     if(activeMember!=null && activeConversation!=null) {
@@ -749,13 +783,14 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
             } else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 items(inbox,key={it.conversationId}) { item ->
                     Row(Modifier.fillMaxWidth().background(CardBg,RoundedCornerShape(15.dp)).clickable { activeMember=item.member; activeConversation=item.conversationId }.padding(13.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Box(Modifier.size(44.dp).background(Color(0xFF263B60),CircleShape),contentAlignment=Alignment.Center) { Text(item.member.name.take(1).uppercase(),color=Mint,fontWeight=FontWeight.Bold) }
+                        AvatarView(session, item.member.avatarPath, item.member.name, 44.dp)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment=Alignment.CenterVertically) {
                                 Text(item.member.name,color=Color.White,fontWeight=FontWeight.SemiBold)
                             }
                             Text(item.preview,color=if(item.unread) Color.White else Color.LightGray,fontSize=12.sp,maxLines=1)
+                            Text(formatPresence(item.member.lastSeenAt), color=if(formatPresence(item.member.lastSeenAt)=="Online") Mint else Color(0xFF8492AA), fontSize=9.sp)
                         }
                         if(item.unread) Box(Modifier.size(9.dp).background(Mint,CircleShape))
                     }
@@ -813,11 +848,12 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                                 Handler(Looper.getMainLooper()).post { busy=false; r.onSuccess { activeMember=member; activeConversation=it }.onFailure { error=it.message } }
                             }.start()
                         }.padding(13.dp),verticalAlignment=Alignment.CenterVertically) {
-                            Box(Modifier.size(44.dp).background(Color(0xFF263B60),CircleShape),contentAlignment=Alignment.Center) { Text(member.name.take(1).uppercase(),color=Mint,fontWeight=FontWeight.Bold) }
+                            AvatarView(session, member.avatarPath, member.name, 44.dp)
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(member.name,color=Color.White,fontWeight=FontWeight.SemiBold)
                                 Text(member.bio.ifBlank{"Own Connect member"},color=Color.LightGray,fontSize=11.sp)
+                                Text(formatPresence(member.lastSeenAt), color=if(formatPresence(member.lastSeenAt)=="Online") Mint else Color(0xFF8492AA), fontSize=9.sp)
                             }
                             Text("Chat ›",color=Mint)
                         }
@@ -895,6 +931,16 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
             title = { Text("Edit your profile") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AvatarView(session, profileAvatarPath, profileName.ifBlank { "U" }, 64.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text("Profile photo", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("JPG / PNG / WEBP · max 5 MB", color = Color.LightGray, fontSize = 10.sp)
+                            TextButton(enabled = !profileAvatarBusy && !profileSaving, onClick = { avatarPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }) {
+                                if (profileAvatarBusy) CircularProgressIndicator(Modifier.size(14.dp), color = Mint) else Text("Change photo", color = Mint)
+                            }
+                        }
+                    }
                     OutlinedTextField(profileName, { profileName = it }, Modifier.fillMaxWidth(),
                         label = { Text("Display name") }, singleLine = true, enabled = !profileSaving)
                     OutlinedTextField(profileBio, { profileBio = it }, Modifier.fillMaxWidth(),
@@ -1205,16 +1251,14 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         while (true) { delay(5000); refresh() }
     }
     Column(Modifier.fillMaxSize().background(AppBg).imePadding().padding(horizontal = if (screenWidthDp >= 600) 24.dp else 12.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(18.dp)).padding(horizontal = 8.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("‹ Back", color = Mint) }
-            Spacer(Modifier.width(8.dp))
-            Box(Modifier.size(38.dp).background(Color(0xFF263B60), CircleShape), contentAlignment = Alignment.Center) {
-                Text(member.name.take(1).uppercase(), color = Mint, fontWeight = FontWeight.Bold)
-            }
+            Spacer(Modifier.width(6.dp))
+            AvatarView(session, member.avatarPath, member.name, 40.dp)
             Spacer(Modifier.width(10.dp))
             Column {
-                Text(member.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text(if (isGroup) "Group conversation" else "Private conversation", color = Color(0xFF9DAAC1), fontSize = 11.sp)
+                Text(member.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(if (isGroup) "Group conversation" else formatPresence(member.lastSeenAt), color = if (!isGroup && formatPresence(member.lastSeenAt)=="Online") Mint else Color(0xFF9DAAC1), fontSize = 10.sp)
             }
         }
         HorizontalDivider(color = Color(0xFF293650))
@@ -1246,7 +1290,10 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                         ) {
                             if (isGroup && !mine) Text(senderNames[msg.senderId] ?: "Member", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                             if (msg.replyTo != null) Text("↳ Reply to an earlier message", color = Mint, fontSize = 10.sp)
-                            if (msg.messageType == "voice" && msg.attachmentPath != null && msg.deletedAt == null) {
+                            if (msg.messageType == "image" && msg.attachmentPath != null && msg.deletedAt == null) {
+                                PrivateImagePreview(session, msg.attachmentPath) { openAttachment(msg.attachmentPath) }
+                                Text(msg.body, color = Color(0xFFDCE6F5), fontSize = 10.sp)
+                            } else if (msg.messageType == "voice" && msg.attachmentPath != null && msg.deletedAt == null) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Button(onClick = { playVoice(msg) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = AppBg)) {
@@ -1263,7 +1310,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                     }
                                 }
                             } else {
-                                Text(if (msg.deletedAt != null) "This message was deleted" else if (msg.attachmentPath != null) (if (msg.messageType == "image") "🖼 " else "📎 ") + msg.body + "\nTap to open · Private link expires in 1 hour" else msg.body,
+                                Text(if (msg.deletedAt != null) "This message was deleted" else if (msg.attachmentPath != null) "📎 " + msg.body + "\nTap to open · Private link expires in 1 hour" else msg.body,
                                     color = if (msg.deletedAt != null) Color(0xFFB5C0D2) else Color.White, fontSize = 14.sp)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {

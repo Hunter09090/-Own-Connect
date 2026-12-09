@@ -73,10 +73,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Blue = Color(0xFF5278FF)
-private val Mint = Color(0xFF55D6BE)
+private val Blue = Color(0xFF6C8CFF)
+private val Mint = Color(0xFF62E6C7)
 private val AppBg = Color(0xFF080D19)
-private val CardBg = Color(0xFF19243A)
+private val CardBg = Color(0xFF121D30)
+private val ElevatedBg = Color(0xFF1A2941)
+private val MutedText = Color(0xFF91A0B8)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1177,25 +1179,38 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         val path = recordingPath
         recorder = null
         recording = false
-        recordingPath = null
         if (activeRecorder != null && path != null) {
             val stopped = runCatching { activeRecorder.stop() }.isSuccess
             runCatching { activeRecorder.reset(); activeRecorder.release() }
             val file = java.io.File(path)
-            if (stopped && file.exists() && file.length() > 1000L) {
+            if (!stopped || !file.exists() || file.length() <= 1000L) {
+                file.delete(); recordingPath = null
+                error = "রেকর্ডিং পাওয়া যায়নি। আবার চেষ্টা করুন।"
+            } else {
+                error = null
+            }
+        }
+    }
+    val sendRecording: () -> Unit = {
+        if (recording) stopRecording()
+        val path = recordingPath
+        if (!path.isNullOrBlank()) {
+            val file = java.io.File(path)
+            if (file.exists() && file.length() > 1000L && !voiceUploading) {
                 voiceUploading = true
+                recordingPath = null
                 val duration = recordingSeconds.coerceAtLeast(1)
                 Thread {
                     val result = runCatching { SupabaseChat.uploadVoiceMessage(session, conversationId, file, duration) }
                     file.delete()
                     Handler(Looper.getMainLooper()).post {
                         voiceUploading = false
+                        recordingSeconds = 0
                         result.onSuccess { refresh() }.onFailure { error = it.message ?: "Voice upload ব্যর্থ" }
                     }
                 }.start()
             } else {
-                file.delete()
-                error = "রেকর্ডিং পাওয়া যায়নি। একটু বেশি সময় ধরে রেকর্ড করুন।"
+                error = "রেকর্ডিং ফাইল পাওয়া যায়নি। আবার রেকর্ড করুন।"
             }
         }
     }
@@ -1302,7 +1317,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         while (true) { delay(5000); refresh() }
     }
     Column(Modifier.fillMaxSize().background(AppBg).imePadding().padding(horizontal = if (screenWidthDp >= 600) 24.dp else 12.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(18.dp)).padding(horizontal = 8.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().background(ElevatedBg, RoundedCornerShape(20.dp)).padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("‹ Back", color = Mint) }
             Spacer(Modifier.width(6.dp))
             AvatarView(session, member.avatarPath, member.name, 40.dp)
@@ -1312,7 +1327,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                 Text(if (isGroup) "Group conversation" else formatPresence(member.lastSeenAt), color = if (!isGroup && formatPresence(member.lastSeenAt)=="Online") Mint else Color(0xFF9DAAC1), fontSize = 10.sp)
             }
         }
-        HorizontalDivider(color = Color(0xFF293650))
+        HorizontalDivider(color = Color(0xFF293650).copy(alpha = 0.7f), thickness = 0.7.dp)
         if (loading && messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Mint) }
         } else {

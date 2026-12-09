@@ -499,31 +499,73 @@ private object SupabaseChat {
         }
     }
 
+    private fun pinExists(session: AuthSession, conversationId: String, messageId: String): Boolean {
+        val query = "/rest/v1/pinned_messages?select=message_id&conversation_id=eq.$conversationId&message_id=eq.$messageId&limit=1"
+        val response = SupabaseHttp.request("GET", query, token = session.accessToken)
+        if (response.first !in 200..299) {
+            val detail = SupabaseHttp.error(response.second)
+            throw IllegalStateException("Pin status যাচাই করা যায়নি (HTTP ${response.first}): $detail")
+        }
+        return JSONArray(response.second).length() > 0
+    }
+
     fun togglePin(session: AuthSession, conversationId: String, messageId: String) {
-        val query = "/rest/v1/pinned_messages?conversation_id=eq.$conversationId&message_id=eq.$messageId"
-        val existing = SupabaseHttp.request("GET", query, token = session.accessToken)
-        if (existing.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(existing.second))
-        if (JSONArray(existing.second).length() > 0) {
-            val removed = SupabaseHttp.request("DELETE", query, token = session.accessToken)
-            if (removed.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(removed.second))
+        if (pinExists(session, conversationId, messageId)) {
+            val query = "/rest/v1/pinned_messages?conversation_id=eq.$conversationId&message_id=eq.$messageId"
+            val removed = SupabaseHttp.request("DELETE", query, token = session.accessToken, prefer = "return=representation")
+            if (removed.first !in 200..299) {
+                val detail = SupabaseHttp.error(removed.second)
+                throw IllegalStateException("Unpin ব্যর্থ (HTTP ${removed.first}): $detail")
+            }
+            if (pinExists(session, conversationId, messageId))
+                throw IllegalStateException("Unpin request সফল হলেও Pin রেকর্ডটি সরেনি।")
         } else {
             val payload = JSONObject().put("conversation_id", conversationId)
                 .put("message_id", messageId).put("pinned_by", session.userId)
-            val added = SupabaseHttp.request("POST", "/rest/v1/pinned_messages", payload, session.accessToken, "return=minimal")
-            if (added.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(added.second))
+            val added = SupabaseHttp.request("POST",
+                "/rest/v1/pinned_messages?on_conflict=conversation_id,message_id",
+                payload, session.accessToken, "resolution=merge-duplicates,return=minimal")
+            if (added.first !in 200..299) {
+                val detail = SupabaseHttp.error(added.second)
+                throw IllegalStateException("Pin ব্যর্থ (HTTP ${added.first}): $detail")
+            }
+            if (!pinExists(session, conversationId, messageId))
+                throw IllegalStateException("Pin request-এর পরও সার্ভারে Pin পাওয়া যায়নি।")
         }
     }
 
     fun forwardTargets(session: AuthSession): List<ChatTarget> {
-        val direct = inbox(session).map { ChatTarget(it.conversationId, it.member.name) }
-        val groupTargets = groups(session).map { ChatTarget(it.id, "Group · " + it.title) }
-        return (direct + groupTargets).distinctBy { it.id }
+        val directResult = runCatching { inbox(session).map { ChatTarget(it.conversationId, it.member.name) } }
+        val groupResult = runCatching { groups(session).map { ChatTarget(it.id, "Group · " + it.title) } }
+        if (directResult.isFailure && groupResult.isFailure) {
+            throw IllegalStateException(directResult.exceptionOrNull()?.message ?: groupResult.exceptionOrNull()?.message ?: "Forward target load failed")
+        }
+        return (directResult.getOrDefault(emptyList()) + groupResult.getOrDefault(emptyList()))
+            .distinctBy { it.id }
     }
 
     fun forwardText(session: AuthSession, targetConversationId: String, message: ChatMessage) {
         if (message.messageType != "text" || message.deletedAt != null)
             throw IllegalStateException("এই সংস্করণে শুধু সাধারণ Text Message Forward করা যাবে।")
-        send(session, targetConversationId, "↪ Forwarded message\n${message.body}")
+        if (message.body.isBlank()) throw IllegalStateException("খালি Message Forward করা যাবে না।")
+        val membership = SupabaseHttp.request("GET",
+            "/rest/v1/conversation_members?select=conversation_id&conversation_id=eq.$targetConversationId&user_id=eq.${session.userId}&limit=1",
+            token = session.accessToken)
+        if (membership.first !in 200..299)
+            throw IllegalStateException("Target conversation যাচাই করা যায়নি: ${SupabaseHttp.error(membership.second)}")
+        if (JSONArray(membership.second).length() == 0)
+            throw IllegalStateException("এই conversation-এ আপনার সদস্যতা নেই।")
+        val payload = JSONObject().put("conversation_id", targetConversationId)
+            .put("sender_id", session.userId)
+            .put("body", "↪ Forwarded message\n${message.body}")
+            .put("message_type", "text")
+        val response = SupabaseHttp.request("POST", "/rest/v1/messages", payload,
+            session.accessToken, "return=representation")
+        if (response.first !in 200..299) {
+            throw IllegalStateException("Forward ব্যর্থ (HTTP ${response.first}): ${SupabaseHttp.error(response.second)}")
+        }
+        if (JSONArray(response.second).length() == 0)
+            throw IllegalStateException("সার্ভার Forward message সংরক্ষণের নিশ্চয়তা দেয়নি।")
     }
 
     fun setTyping(session: AuthSession, conversationId: String, active: Boolean) {

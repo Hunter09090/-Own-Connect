@@ -1353,7 +1353,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                         TextButton(enabled = playingMessageId == msg.id, onClick = {
                                             val next = when (playbackSpeed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
                                             playbackSpeed = next
-                                            if (Build.VERSION.SDK_INT >= 23) runCatching { voicePlayer?.playbackParams = voicePlayer?.playbackParams?.setSpeed(next) }
+                                            if (Build.VERSION.SDK_INT >= 23) voicePlayer?.let { player -> runCatching { player.playbackParams = player.playbackParams.setSpeed(next) } }
                                         }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
                                             Text(if (playingMessageId == msg.id) "\${playbackSpeed}x" else "1x", color = Mint, fontSize = 11.sp)
                                         }

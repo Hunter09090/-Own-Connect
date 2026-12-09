@@ -28,7 +28,7 @@ create policy "Members add own message reactions"
     and public.is_conversation_member(conversation_id)
     and exists (
       select 1 from public.messages m
-      where m.id = message_id and m.conversation_id = message_reactions.conversation_id
+      where m.id = message_reactions.message_id and m.conversation_id = message_reactions.conversation_id
     )
   );
 
@@ -64,7 +64,7 @@ create policy "Members pin messages"
     and public.is_conversation_member(conversation_id)
     and exists (
       select 1 from public.messages m
-      where m.id = message_id and m.conversation_id = message_reactions.conversation_id
+      where m.id = pinned_messages.message_id and m.conversation_id = pinned_messages.conversation_id
     )
   );
 

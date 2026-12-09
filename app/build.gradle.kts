@@ -12,8 +12,8 @@ android {
         applicationId = "com.hunter09090.ownconnect"
         minSdk = 23
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.4.1"
+        versionCode = 16
+        versionName = "1.4.2"
 
         // Supabase publishable keys are designed for client applications.
         // Never put a Supabase secret/service_role key here.

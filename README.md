@@ -2,7 +2,7 @@
 
 Private, invitation-only Android messenger project.
 
-## Current project status (v1.2.0)
+## Current project status (v1.5.0)
 
 - Invitation-based email registration, email verification, login, password recovery, and encrypted local session storage.
 - Member directory with search and editable personal display name and bio.
@@ -12,8 +12,11 @@ Private, invitation-only Android messenger project.
 - Messages and inbox use periodic refresh (not WebSocket push).
 - Group management: add/remove members, promote/demote admins, transfer ownership, rename groups, leave groups, and owner-only group deletion.
 - Group messages display the sender's profile name.
-- Private image and file sharing (images, PDF, Office documents, ZIP; 15 MB maximum) using authenticated Supabase Storage and expiring signed links.
-- Voice notes, push notifications, avatars, voice/video calls, and end-to-end encryption are not implemented yet.
+- Private image and file sharing (images, PDF, Office documents, ZIP; 15 MB maximum) using authenticated Supabase Storage and expiring signed links; images preview inside chat.
+- Voice notes with waveform-style display, playback progress/seeking, 1x/1.5x/2x speed, cancel-before-send and upload state.
+- Private profile photo upload, avatar display, and last-seen/online status based on periodic presence updates.
+- Android local notifications for incoming messages while the app process is running in the background; message polling continues while the app is active.
+- True remote push notifications when the app is fully closed, voice/video calls, and end-to-end encryption are not enabled yet.
 
 ## Build APK
 
@@ -26,12 +29,14 @@ Open the **Actions** tab and download the `Own-Connect-debug` artifact from a su
 3. Run `supabase/migrations/009_v110_group_management.sql` to enable group administration.
 4. Run `supabase/migrations/010_v111_messages_table_permissions.sql` if you have not already applied it.
 5. Run `supabase/migrations/011_v120_private_media_storage.sql` to enable private image/file sharing.
-4. Signup remains invitation-only. Never put a plain invitation code, service-role key, or other secret in this repository.
-6. Keep the project URL and publishable/anon key in app configuration only. Never use the service-role key in the Android app or commit secrets.
+6. Run `supabase/migrations/012_v140_voice_message_storage.sql` to enable M4A voice messages if not already applied.
+7. Run `supabase/migrations/013_v150_private_profile_avatars.sql` to enable private profile photos.
+8. Signup remains invitation-only. Never put a plain invitation code, service-role key, or other secret in this repository.
+9. Keep the project URL and publishable/anon key in app configuration only. Never use the service-role key in the Android app or commit secrets.
 
 ## Security and cost notes
 
-- Media is stored in a private bucket; only authenticated members of the relevant conversation can read objects. Signed download links expire after one hour. Uploads are limited to 15 MB.
+- Conversation media and profile photos are stored in separate private buckets. Conversation media is limited to 15 MB; profile photos are limited to 5 MB. Signed links expire after one hour.
 
 - Row Level Security is enabled for profiles, conversations, memberships, and messages.
 - Group creation, membership changes, role changes, ownership transfer, leaving, renaming, and deletion use security-definer RPCs with server-side authentication and role checks.
@@ -40,8 +45,7 @@ Open the **Actions** tab and download the `Own-Connect-debug` artifact from a su
 
 ## Planned milestones
 
-1. Voice-message uploads and playback.
-2. Push notifications (requires Firebase project configuration and a trusted server-side sender).
-3. Supabase Realtime delivery and reconnect handling.
-4. Voice/video calling (network traversal and relay costs need careful evaluation).
-5. End-to-end encryption after protocol selection and independent security review.
+1. Configure Firebase Cloud Messaging and a trusted server-side sender for true push delivery (requires Firebase project configuration; no paid billing should be enabled without approval).
+2. Supabase Realtime delivery and reconnect handling.
+3. Voice/video calling (network traversal and relay costs need careful evaluation).
+4. End-to-end encryption after protocol selection and independent security review.

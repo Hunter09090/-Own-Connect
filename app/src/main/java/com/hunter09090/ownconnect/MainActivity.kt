@@ -794,6 +794,17 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                 }
                 TextButton(onClick = { loadInbox() }) { Text("Refresh", color = Mint, fontSize = 12.sp) }
             }
+            OutlinedTextField(
+                value = search, onValueChange = { search = it },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                singleLine = true, placeholder = { Text("Search conversations", fontSize = 12.sp) },
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Mint, unfocusedBorderColor = Color(0xFF293A53),
+                    focusedContainerColor = ElevatedBg, unfocusedContainerColor = ElevatedBg
+                )
+            )
+            val visibleInbox = inbox.filter { it.member.name.contains(search, true) || it.preview.contains(search, true) }
             if(error!=null) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
                 Column(horizontalAlignment=Alignment.CenterHorizontally) {
                     Text(error!!,color=Color(0xFFFF9999),textAlign=TextAlign.Center)
@@ -805,8 +816,10 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                     Text("Members থেকে কাউকে বেছে চ্যাট শুরু করুন",color=Color.LightGray,fontSize=12.sp)
                     TextButton(onClick={tab="members"}) { Text("Find members",color=Mint) }
                 }
-            } else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                items(inbox,key={it.conversationId}) { item ->
+            } else if (visibleInbox.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment=Alignment.Center) {
+                Text("No matching conversations", color = MutedText, fontSize = 12.sp)
+            } else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 10.dp)) {
+                items(visibleInbox,key={it.conversationId}) { item ->
                     Row(Modifier.fillMaxWidth().background(ElevatedBg, RoundedCornerShape(18.dp)).clickable { activeMember=item.member; activeConversation=item.conversationId }.padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
                         AvatarView(session, item.member.avatarPath, item.member.name, 44.dp)
                         Spacer(Modifier.width(10.dp))
@@ -890,7 +903,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
             }
         }
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Mint)
-        Text("Private invitation network",Modifier.fillMaxWidth().padding(top=8.dp),color=Color(0xFF66758F),fontSize=10.sp,textAlign=TextAlign.Center)
+        Text("PRIVATE • INVITATION-ONLY NETWORK", Modifier.fillMaxWidth().padding(top = 9.dp), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center, letterSpacing = 1.sp)
     }
     if (managingGroup != null) {
         GroupManagementDialog(
@@ -1344,21 +1357,27 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     }
     Column(Modifier.fillMaxSize().background(AppBg).imePadding().padding(horizontal = if (screenWidthDp >= 600) 24.dp else 12.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth().background(ElevatedBg, RoundedCornerShape(20.dp)).padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹ Back", color = Mint) }
-            Spacer(Modifier.width(6.dp))
-            AvatarView(session, member.avatarPath, member.name, 40.dp)
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(member.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Text(if (isGroup) "Group conversation" else formatPresence(member.lastSeenAt), color = if (!isGroup && formatPresence(member.lastSeenAt)=="Online") Mint else Color(0xFF9DAAC1), fontSize = 10.sp)
+            TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 7.dp, vertical = 5.dp)) {
+                Text("‹", color = Mint, fontSize = 26.sp)
             }
+            AvatarView(session, member.avatarPath, member.name, 42.dp)
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(member.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (!isGroup && formatPresence(member.lastSeenAt) == "Online") Box(Modifier.size(6.dp).background(Mint, CircleShape))
+                    Text(if (isGroup) "Private group" else formatPresence(member.lastSeenAt),
+                        color = if (!isGroup && formatPresence(member.lastSeenAt) == "Online") Mint else MutedText, fontSize = 10.sp)
+                }
+            }
+            if (isGroup) Text("GROUP", color = Mint, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         }
         HorizontalDivider(color = Color(0xFF293650).copy(alpha = 0.7f), thickness = 0.7.dp)
         if (loading && messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Mint) }
         } else {
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                verticalArrangement = Arrangement.spacedBy(11.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
                 items(messages, key = { it.id }) { msg ->
                     val mine = msg.senderId == session.userId
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {

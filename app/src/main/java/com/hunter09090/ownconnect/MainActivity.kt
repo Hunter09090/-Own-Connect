@@ -617,12 +617,12 @@ private fun OwnConnectScreen(context: Context) {
                 }.start()
             })
             else -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Image(painter = painterResource(R.drawable.own_connect_logo), contentDescription = "Own Connect logo", modifier = Modifier.size(88.dp))
-                Spacer(Modifier.height(16.dp))
-                Text("Own Connect", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                Text("Your people. Your private space.", color = Color(0xFFADB9D1), fontSize = 13.sp)
-                Spacer(Modifier.height(24.dp))
-                Card(Modifier.fillMaxWidth().widthIn(max = 480.dp), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color(0xF21A2740))) {
+                Image(painter = painterResource(R.drawable.own_connect_logo), contentDescription = "Own Connect logo", modifier = Modifier.size(92.dp))
+                Spacer(Modifier.height(14.dp))
+                Text("Own Connect", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp)
+                Text("Your people. Your private space.", color = MutedText, fontSize = 13.sp)
+                Spacer(Modifier.height(26.dp))
+                Card(Modifier.fillMaxWidth().widthIn(max = 480.dp), shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = ElevatedBg)) {
                     Column(Modifier.padding(if (screenWidthDp >= 600) 26.dp else 18.dp)) {
                         Text(when { signUp -> "Create your account"; forgot -> "Reset password"; else -> "Welcome back" }, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(16.dp))
@@ -646,7 +646,8 @@ private fun OwnConnectScreen(context: Context) {
                         }
                         if (message != null) { Spacer(Modifier.height(10.dp)); Text(message!!, color = if (isError) Color(0xFFFF9090) else Mint, fontSize = 12.sp) }
                         Spacer(Modifier.height(16.dp))
-                        Button(onClick = { submit() }, Modifier.fillMaxWidth().height(50.dp), enabled = !busy) {
+                        Button(onClick = { submit() }, Modifier.fillMaxWidth().height(54.dp), enabled = !busy,
+                            shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = Blue)) {
                             if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                             else Text(when { signUp -> "Create account"; forgot -> "Send reset link"; else -> "Sign in" })
                         }
@@ -753,24 +754,46 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         return
     }
     Column(Modifier.fillMaxSize().background(AppBg).padding(horizontal = if (screenWidthDp >= 600) 28.dp else 12.dp, vertical = 12.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Image(painterResource(R.drawable.own_connect_logo), "Own Connect logo", Modifier.size(46.dp))
+        Row(
+            Modifier.fillMaxWidth().background(ElevatedBg, RoundedCornerShape(22.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Image(painterResource(R.drawable.own_connect_logo), "Own Connect logo", Modifier.size(42.dp))
             Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) { Text("Own Connect",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold); Text(session.email,color=Color.LightGray,fontSize=10.sp) }
-            TextButton(onClick={ showProfile=true; profileError=null; loadProfile() }) { Text("Profile",color=Mint) }
-            TextButton(onClick=onSignOut) { Text("Sign out",color=Mint) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Own Connect", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp)
+                Text(session.email, color = MutedText, fontSize = 10.sp, maxLines = 1)
+            }
+            AvatarView(session, profileAvatarPath, profileName.ifBlank { "U" }, 38.dp, Modifier.clickable { showProfile=true; profileError=null; loadProfile() })
+            Spacer(Modifier.width(7.dp))
+            TextButton(onClick = onSignOut, contentPadding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) {
+                Text("Exit", color = Color(0xFFFFA0A5), fontSize = 11.sp)
+            }
         }
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth().background(CardBg,RoundedCornerShape(14.dp)).padding(4.dp)) {
-            listOf("inbox" to "Inbox","members" to "Members","groups" to "Groups").forEach { (key,label) ->
-                Box(Modifier.weight(1f).background(if(tab==key) Color(0xFF29476B) else Color.Transparent,RoundedCornerShape(10.dp)).clickable { tab=key }.padding(11.dp),contentAlignment=Alignment.Center) {
-                    Text(label,color=if(tab==key) Mint else Color.LightGray,fontWeight=FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(17.dp)).padding(5.dp)) {
+            listOf("inbox" to "Messages", "members" to "People", "groups" to "Groups").forEach { (key, label) ->
+                Box(
+                    Modifier.weight(1f)
+                        .background(if (tab == key) Color(0xFF29476B) else Color.Transparent, RoundedCornerShape(13.dp))
+                        .clickable { tab = key }
+                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label, color = if (tab == key) Mint else MutedText,
+                        fontWeight = if (tab == key) FontWeight.Bold else FontWeight.Medium, fontSize = 12.sp)
                 }
             }
         }
         Spacer(Modifier.height(14.dp))
         if(tab=="inbox") {
-            Row(verticalAlignment=Alignment.CenterVertically) { Text("Your Inbox",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); TextButton(onClick={loadInbox()}) { Text("Refresh",color=Mint) } }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Messages", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("${inbox.size} conversations", color = MutedText, fontSize = 11.sp)
+                }
+                TextButton(onClick = { loadInbox() }) { Text("Refresh", color = Mint, fontSize = 12.sp) }
+            }
             if(error!=null) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
                 Column(horizontalAlignment=Alignment.CenterHorizontally) {
                     Text(error!!,color=Color(0xFFFF9999),textAlign=TextAlign.Center)
@@ -784,7 +807,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                 }
             } else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 items(inbox,key={it.conversationId}) { item ->
-                    Row(Modifier.fillMaxWidth().background(CardBg,RoundedCornerShape(15.dp)).clickable { activeMember=item.member; activeConversation=item.conversationId }.padding(13.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().background(ElevatedBg, RoundedCornerShape(18.dp)).clickable { activeMember=item.member; activeConversation=item.conversationId }.padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
                         AvatarView(session, item.member.avatarPath, item.member.name, 44.dp)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
@@ -792,9 +815,12 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                                 Text(item.member.name,color=Color.White,fontWeight=FontWeight.SemiBold)
                             }
                             Text(item.preview,color=if(item.unread) Color.White else Color.LightGray,fontSize=12.sp,maxLines=1)
-                            Text(formatPresence(item.member.lastSeenAt), color=if(formatPresence(item.member.lastSeenAt)=="Online") Mint else Color(0xFF8492AA), fontSize=9.sp)
+                            Text(formatPresence(item.member.lastSeenAt), color=if(formatPresence(item.member.lastSeenAt)=="Online") Mint else MutedText, fontSize=10.sp)
                         }
-                        if(item.unread) Box(Modifier.size(9.dp).background(Mint,CircleShape))
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text(formatDateTime(item.previewAt), color = MutedText, fontSize = 9.sp)
+                            if(item.unread) Box(Modifier.size(9.dp).background(Mint,CircleShape))
+                        }
                     }
                 }
             }
@@ -815,10 +841,10 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                 }
             } else LazyColumn(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 items(groups, key={it.id}) { group ->
-                    Row(Modifier.fillMaxWidth().background(CardBg,RoundedCornerShape(15.dp))
+                    Row(Modifier.fillMaxWidth().background(ElevatedBg, RoundedCornerShape(18.dp))
                         .padding(14.dp), verticalAlignment=Alignment.CenterVertically) {
-                        Box(Modifier.size(44.dp).background(Color(0xFF263B60),CircleShape), contentAlignment=Alignment.Center) {
-                            Text("G", color=Mint, fontWeight=FontWeight.Bold)
+                        Box(Modifier.size(46.dp).background(Color(0xFF263B60), CircleShape), contentAlignment=Alignment.Center) {
+                            Text("G", color=Mint, fontWeight=FontWeight.Bold, fontSize = 18.sp)
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
@@ -844,7 +870,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                 if(filtered.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) { Text("এখনো অন্য কোনো সদস্য নেই।",color=Color.LightGray) }
                 else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     items(filtered,key={it.id}) { member ->
-                        Row(Modifier.fillMaxWidth().background(CardBg,RoundedCornerShape(15.dp)).clickable(enabled=!busy) {
+                        Row(Modifier.fillMaxWidth().background(ElevatedBg,RoundedCornerShape(18.dp)).clickable(enabled=!busy) {
                             busy=true; Thread {
                                 val r=runCatching { SupabaseChat.openDirect(session,member.id) }
                                 Handler(Looper.getMainLooper()).post { busy=false; r.onSuccess { activeMember=member; activeConversation=it }.onFailure { error=it.message } }
@@ -1341,8 +1367,13 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                 .clickable(enabled = msg.deletedAt == null && msg.messageType != "voice") {
                                     if (msg.attachmentPath != null) openAttachment(msg.attachmentPath) else replyTarget = msg
                                 }
-                                .background(if (mine) Color(0xFF244A75) else CardBg, RoundedCornerShape(16.dp))
-                                .padding(horizontal = 13.dp, vertical = 9.dp)
+                                .background(if (mine) Color(0xFF234D78) else ElevatedBg,
+                                    RoundedCornerShape(
+                                        topStart = 19.dp, topEnd = 19.dp,
+                                        bottomStart = if (mine) 19.dp else 5.dp,
+                                        bottomEnd = if (mine) 5.dp else 19.dp
+                                    ))
+                                .padding(horizontal = 14.dp, vertical = 11.dp)
                         ) {
                             if (isGroup && !mine) Text(senderNames[msg.senderId] ?: "Member", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                             if (msg.replyTo != null) Text("↳ Reply to an earlier message", color = Mint, fontSize = 10.sp)
@@ -1427,7 +1458,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
             TextButton(onClick = { refresh() }) { Text("Retry", color = Mint) }
         }
         Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-            if (replyTarget != null) Row(Modifier.fillMaxWidth().padding(bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (replyTarget != null) Row(Modifier.fillMaxWidth().background(ElevatedBg, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 5.dp).padding(bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Replying: ${replyTarget!!.body.take(48)}", Modifier.weight(1f), color = Mint, fontSize = 11.sp, maxLines = 1)
                 TextButton(onClick = { replyTarget = null }) { Text("Cancel", color = Color.LightGray) }
             }

@@ -60,6 +60,7 @@ import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -1255,6 +1256,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     var forwardingBusy by remember { mutableStateOf(false) }
     var forwardingError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+    val scrollScope = rememberCoroutineScope()
     var didInitialAutoScroll by remember(conversationId) { mutableStateOf(false) }
     var pendingNewMessages by remember { mutableIntStateOf(0) }
     fun refresh() {
@@ -1658,7 +1660,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         }
         if (pendingNewMessages > 0) {
             TextButton(onClick = {
-                if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+                if (messages.isNotEmpty()) scrollScope.launch { listState.animateScrollToItem(messages.lastIndex) }
                 pendingNewMessages = 0
             }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Text("↓ $pendingNewMessages new message${if (pendingNewMessages == 1) "" else "s"}", color = Mint, fontSize = 11.sp)

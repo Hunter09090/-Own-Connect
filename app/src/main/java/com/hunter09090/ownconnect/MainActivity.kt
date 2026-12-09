@@ -30,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -115,10 +116,13 @@ private data class Member(val id: String, val name: String, val bio: String, val
 private data class InboxItem(val conversationId: String, val member: Member, val preview: String, val previewAt: String, val unread: Boolean, val lastSenderId: String? = null)
 private data class GroupItem(val id: String, val title: String)
 private data class GroupMember(val id: String, val name: String, val bio: String, val role: String, val joinedAt: String)
+private data class MessageReaction(val emoji: String, val count: Int, val reactedByMe: Boolean)
+private data class ChatTarget(val id: String, val title: String)
 private data class ChatMessage(
     val id: String, val senderId: String, val body: String,
     val createdAt: String, val editedAt: String?, val deletedAt: String?, val replyTo: String? = null,
-    val messageType: String = "text", val attachmentPath: String? = null
+    val messageType: String = "text", val attachmentPath: String? = null,
+    val reactions: List<MessageReaction> = emptyList(), val pinned: Boolean = false
 )
 
 private object SecureSessionStore {
@@ -430,12 +434,13 @@ private object SupabaseChat {
         }
     }
     fun messages(session: AuthSession, conversationId: String): List<ChatMessage> {
+        // Fetch newest 200 first, then reverse for chronological rendering.
         val path = "/rest/v1/messages?select=id,sender_id,body,created_at,edited_at,deleted_at,reply_to,message_type,attachment_path" +
-            "&conversation_id=eq.$conversationId&order=created_at.asc&limit=200"
+            "&conversation_id=eq.$conversationId&order=created_at.desc&limit=200"
         val r = SupabaseHttp.request("GET", path, token = session.accessToken)
         if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
         val arr = JSONArray(r.second)
-        return (0 until arr.length()).map { i ->
+        val newestFirst = (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             ChatMessage(o.optString("id"), o.optString("sender_id"), o.optString("body"),
                 o.optString("created_at"), o.optString("edited_at").takeIf { it.isNotBlank() && it != "null" },
@@ -444,6 +449,101 @@ private object SupabaseChat {
                 o.optString("message_type", "text"),
                 o.optString("attachment_path").takeIf { it.isNotBlank() && it != "null" })
         }
+        if (newestFirst.isEmpty()) return emptyList()
+        val ids = newestFirst.joinToString(",") { it.id }
+        val reactionResponse = SupabaseHttp.request("GET",
+            "/rest/v1/message_reactions?select=message_id,user_id,emoji&conversation_id=eq.$conversationId&message_id=in.($ids)",
+            token = session.accessToken)
+        val reactionMap = mutableMapOf<String, MutableList<String>>()
+        if (reactionResponse.first in 200..299) {
+            val rows = JSONArray(reactionResponse.second)
+            for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                reactionMap.getOrPut(row.optString("message_id")) { mutableListOf() }
+                    .add(row.optString("user_id") + "|" + row.optString("emoji"))
+            }
+        }
+        val pinResponse = SupabaseHttp.request("GET",
+            "/rest/v1/pinned_messages?select=message_id&conversation_id=eq.$conversationId",
+            token = session.accessToken)
+        val pinnedIds = mutableSetOf<String>()
+        if (pinResponse.first in 200..299) {
+            val pins = JSONArray(pinResponse.second)
+            for (i in 0 until pins.length()) pinnedIds.add(pins.getJSONObject(i).optString("message_id"))
+        }
+        return newestFirst.asReversed().map { message ->
+            val entries = reactionMap[message.id].orEmpty()
+            val summaries = listOf("👍", "❤️", "😂", "😮", "😢", "🔥").mapNotNull { emoji ->
+                val matching = entries.filter { it.substringAfter("|") == emoji }
+                if (matching.isEmpty()) null else MessageReaction(
+                    emoji, matching.size, matching.any { it.substringBefore("|") == session.userId })
+            }
+            message.copy(reactions = summaries, pinned = message.id in pinnedIds)
+        }
+    }
+
+    fun toggleReaction(session: AuthSession, conversationId: String, messageId: String, emoji: String) {
+        val query = "/rest/v1/message_reactions?message_id=eq.$messageId&user_id=eq.${session.userId}&emoji=eq.${URLEncoder.encode(emoji, "UTF-8")}"
+        val existing = SupabaseHttp.request("GET", query, token = session.accessToken)
+        if (existing.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(existing.second))
+        if (JSONArray(existing.second).length() > 0) {
+            val removed = SupabaseHttp.request("DELETE", query, token = session.accessToken)
+            if (removed.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(removed.second))
+        } else {
+            val payload = JSONObject().put("message_id", messageId).put("conversation_id", conversationId)
+                .put("user_id", session.userId).put("emoji", emoji)
+            val added = SupabaseHttp.request("POST", "/rest/v1/message_reactions", payload, session.accessToken, "return=minimal")
+            if (added.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(added.second))
+        }
+    }
+
+    fun togglePin(session: AuthSession, conversationId: String, messageId: String) {
+        val query = "/rest/v1/pinned_messages?conversation_id=eq.$conversationId&message_id=eq.$messageId"
+        val existing = SupabaseHttp.request("GET", query, token = session.accessToken)
+        if (existing.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(existing.second))
+        if (JSONArray(existing.second).length() > 0) {
+            val removed = SupabaseHttp.request("DELETE", query, token = session.accessToken)
+            if (removed.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(removed.second))
+        } else {
+            val payload = JSONObject().put("conversation_id", conversationId)
+                .put("message_id", messageId).put("pinned_by", session.userId)
+            val added = SupabaseHttp.request("POST", "/rest/v1/pinned_messages", payload, session.accessToken, "return=minimal")
+            if (added.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(added.second))
+        }
+    }
+
+    fun forwardTargets(session: AuthSession): List<ChatTarget> {
+        val direct = inbox(session).map { ChatTarget(it.conversationId, it.member.name) }
+        val groupTargets = groups(session).map { ChatTarget(it.id, "Group · " + it.title) }
+        return (direct + groupTargets).distinctBy { it.id }
+    }
+
+    fun forwardText(session: AuthSession, targetConversationId: String, message: ChatMessage) {
+        if (message.messageType != "text" || message.deletedAt != null)
+            throw IllegalStateException("এই সংস্করণে শুধু সাধারণ Text Message Forward করা যাবে।")
+        send(session, targetConversationId, "↪ Forwarded message\n${message.body}")
+    }
+
+    fun setTyping(session: AuthSession, conversationId: String, active: Boolean) {
+        val query = "/rest/v1/conversation_typing?conversation_id=eq.$conversationId&user_id=eq.${session.userId}"
+        if (!active) {
+            val removed = SupabaseHttp.request("DELETE", query, token = session.accessToken)
+            if (removed.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(removed.second))
+            return
+        }
+        val payload = JSONObject().put("conversation_id", conversationId)
+            .put("user_id", session.userId).put("updated_at", java.time.Instant.now().toString())
+        val result = SupabaseHttp.request("POST", "/rest/v1/conversation_typing?on_conflict=conversation_id,user_id",
+            payload, session.accessToken, "resolution=merge-duplicates,return=minimal")
+        if (result.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(result.second))
+    }
+
+    fun peerIsTyping(session: AuthSession, conversationId: String): Boolean {
+        val cutoff = java.time.Instant.now().minusSeconds(8).toString()
+        val path = "/rest/v1/conversation_typing?select=user_id&conversation_id=eq.$conversationId&user_id=neq.${session.userId}&updated_at=gt.${URLEncoder.encode(cutoff, "UTF-8")}&limit=1"
+        val result = SupabaseHttp.request("GET", path, token = session.accessToken)
+        if (result.first !in 200..299) return false
+        return JSONArray(result.second).length() > 0
     }
     fun uploadAttachment(context: Context, session: AuthSession, conversationId: String, uri: Uri) {
         val resolver = context.contentResolver
@@ -661,7 +761,7 @@ private fun OwnConnectScreen(context: Context) {
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Text("PRIVATE BY INVITATION  •  VERSION 1.6.0", color = Mint, fontSize = 10.sp)
+                Text("PRIVATE BY INVITATION  •  VERSION 1.7.0", color = Mint, fontSize = 10.sp)
             }
         }
     }
@@ -1149,6 +1249,14 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     var editText by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var peerReadAt by remember { mutableStateOf<String?>(null) }
+    var peerTyping by remember { mutableStateOf(false) }
+    var forwardingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var forwardTargets by remember { mutableStateOf<List<ChatTarget>>(emptyList()) }
+    var forwardingBusy by remember { mutableStateOf(false) }
+    var forwardingError by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+    var didInitialAutoScroll by remember(conversationId) { mutableStateOf(false) }
+    var pendingNewMessages by remember { mutableIntStateOf(0) }
     fun refresh() {
         Thread {
             val result = runCatching { SupabaseChat.messages(session, conversationId) }
@@ -1157,8 +1265,9 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
             } ?: emptyMap()
             runCatching { SupabaseChat.markRead(session, conversationId) }
             val peerRead = if (isGroup) null else runCatching { SupabaseChat.peerReadAt(session, conversationId) }.getOrNull()
+            val typing = if (isGroup) false else runCatching { SupabaseChat.peerIsTyping(session, conversationId) }.getOrDefault(false)
             Handler(Looper.getMainLooper()).post {
-                loading = false; peerReadAt = peerRead; senderNames = names
+                loading = false; peerReadAt = peerRead; senderNames = names; peerTyping = typing
                 result.onSuccess { messages = it }.onFailure { error = it.message ?: "Message load failed" }
             }
         }.start()
@@ -1353,7 +1462,30 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     }
     LaunchedEffect(conversationId) {
         refresh()
-        while (true) { delay(5000); refresh() }
+        while (true) { delay(4000); refresh() }
+    }
+    LaunchedEffect(draft, conversationId) {
+        if (draft.isNotBlank()) {
+            delay(550)
+            withContext(Dispatchers.IO) { runCatching { SupabaseChat.setTyping(session, conversationId, true) } }
+        } else {
+            withContext(Dispatchers.IO) { runCatching { SupabaseChat.setTyping(session, conversationId, false) } }
+        }
+    }
+    DisposableEffect(conversationId) {
+        onDispose { Thread { runCatching { SupabaseChat.setTyping(session, conversationId, false) } }.start() }
+    }
+    LaunchedEffect(messages.lastOrNull()?.id) {
+        if (messages.isNotEmpty()) {
+            val layout = listState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val wasNearBottom = layout.totalItemsCount == 0 || lastVisible >= layout.totalItemsCount - 3
+            if (!didInitialAutoScroll || wasNearBottom) {
+                listState.animateScrollToItem(messages.lastIndex)
+                didInitialAutoScroll = true
+                pendingNewMessages = 0
+            } else pendingNewMessages = (pendingNewMessages + 1).coerceAtMost(99)
+        }
     }
     Column(Modifier.fillMaxSize().background(AppBg).imePadding().padding(horizontal = if (screenWidthDp >= 600) 24.dp else 12.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth().background(ElevatedBg, RoundedCornerShape(20.dp)).padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1366,8 +1498,8 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                 Text(member.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (!isGroup && formatPresence(member.lastSeenAt) == "Online") Box(Modifier.size(6.dp).background(Mint, CircleShape))
-                    Text(if (isGroup) "Private group" else formatPresence(member.lastSeenAt),
-                        color = if (!isGroup && formatPresence(member.lastSeenAt) == "Online") Mint else MutedText, fontSize = 10.sp)
+                    Text(when { isGroup -> "Private group"; peerTyping -> "typing…"; else -> formatPresence(member.lastSeenAt) },
+                        color = if (peerTyping || (!isGroup && formatPresence(member.lastSeenAt) == "Online")) Mint else MutedText, fontSize = 10.sp)
                 }
             }
             if (isGroup) Text("GROUP", color = Mint, fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -1376,7 +1508,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         if (loading && messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Mint) }
         } else {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp),
+            LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(11.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
                 items(messages, key = { it.id }) { msg ->
                     val mine = msg.senderId == session.userId
@@ -1450,6 +1582,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                     color = if (msg.deletedAt != null) Color(0xFFB5C0D2) else Color.White, fontSize = 14.sp)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                                if (msg.pinned) Text("📌 Pinned  ", color = Mint, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
                                 Text(formatTime(msg.createdAt) + (if (msg.editedAt != null) " · edited" else "") + (if (!isGroup && mine && peerReadAt != null && peerReadAt!! >= msg.createdAt) " · Seen" else ""),
                                     color = Color(0xFFB5C0D2), fontSize = 9.sp)
                                 if (mine && msg.deletedAt == null) {
@@ -1467,9 +1600,68 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                     }, contentPadding = PaddingValues(0.dp)) { Text("Delete", color = Color(0xFFFFA0A0), fontSize = 10.sp) }
                                 }
                             }
+                            if (msg.deletedAt == null) {
+                                if (msg.reactions.isNotEmpty()) {
+                                    Row(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalArrangement = Arrangement.Start) {
+                                        msg.reactions.forEach { reaction ->
+                                            Surface(shape = RoundedCornerShape(12.dp), color = if (reaction.reactedByMe) Color(0xFF315A72) else CardBg,
+                                                modifier = Modifier.padding(end = 4.dp).clickable {
+                                                    Thread {
+                                                        val result = runCatching { SupabaseChat.toggleReaction(session, conversationId, msg.id, reaction.emoji) }
+                                                        Handler(Looper.getMainLooper()).post { result.onSuccess { refresh() }.onFailure { error = it.message } }
+                                                    }.start()
+                                                }) {
+                                                Text("${reaction.emoji} ${reaction.count}", modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                    color = Color.White, fontSize = 10.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth().padding(top = 1.dp), horizontalArrangement = Arrangement.Start,
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    listOf("👍", "❤️", "😂").forEach { emoji ->
+                                        TextButton(onClick = {
+                                            Thread {
+                                                val result = runCatching { SupabaseChat.toggleReaction(session, conversationId, msg.id, emoji) }
+                                                Handler(Looper.getMainLooper()).post { result.onSuccess { refresh() }.onFailure { error = it.message } }
+                                            }.start()
+                                        }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+                                            Text(emoji, fontSize = 13.sp)
+                                        }
+                                    }
+                                    TextButton(onClick = {
+                                        Thread {
+                                            val result = runCatching { SupabaseChat.togglePin(session, conversationId, msg.id) }
+                                            Handler(Looper.getMainLooper()).post { result.onSuccess { refresh() }.onFailure { error = it.message } }
+                                        }.start()
+                                    }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+                                        Text(if (msg.pinned) "Unpin" else "Pin", color = Mint, fontSize = 10.sp)
+                                    }
+                                    if (msg.messageType == "text") TextButton(onClick = {
+                                        forwardingMessage = msg; forwardingError = null; forwardingBusy = true
+                                        Thread {
+                                            val result = runCatching { SupabaseChat.forwardTargets(session) }
+                                            Handler(Looper.getMainLooper()).post {
+                                                forwardingBusy = false
+                                                result.onSuccess { forwardTargets = it }.onFailure { forwardingError = it.message }
+                                            }
+                                        }.start()
+                                    }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+                                        Text("Forward", color = Color(0xFFB8C9FF), fontSize = 10.sp)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+            }
+        }
+        if (pendingNewMessages > 0) {
+            TextButton(onClick = {
+                if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+                pendingNewMessages = 0
+            }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text("↓ $pendingNewMessages new message${if (pendingNewMessages == 1) "" else "s"}", color = Mint, fontSize = 11.sp)
             }
         }
         if (error != null) {
@@ -1550,6 +1742,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                             if (text.isNotEmpty() && !sending) {
                                 sending = true
                                 Thread {
+                                    runCatching { SupabaseChat.setTyping(session, conversationId, false) }
                                     val result = runCatching { SupabaseChat.send(session, conversationId, text, replyTarget?.id) }
                                     Handler(Looper.getMainLooper()).post {
                                         sending = false
@@ -1577,6 +1770,40 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         }
         Text("Voice notes up to 2 min · Photos and files up to 15 MB",
             Modifier.fillMaxWidth().padding(top = 5.dp), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center)
+    }
+    if (forwardingMessage != null) {
+        AlertDialog(
+            onDismissRequest = { if (!forwardingBusy) forwardingMessage = null },
+            title = { Text("Forward message") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Choose a conversation", color = MutedText, fontSize = 12.sp)
+                    if (forwardingBusy) CircularProgressIndicator(Modifier.size(22.dp), color = Mint)
+                    if (forwardingError != null) Text(forwardingError!!, color = Color(0xFFFF9999), fontSize = 11.sp)
+                    if (!forwardingBusy && forwardTargets.isEmpty()) Text("কোনো অন্য conversation পাওয়া যায়নি।", color = MutedText, fontSize = 12.sp)
+                    Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                        forwardTargets.forEach { target ->
+                            TextButton(modifier = Modifier.fillMaxWidth(), enabled = !forwardingBusy, onClick = {
+                                val message = forwardingMessage ?: return@TextButton
+                                forwardingBusy = true
+                                Thread {
+                                    val result = runCatching { SupabaseChat.forwardText(session, target.id, message) }
+                                    Handler(Looper.getMainLooper()).post {
+                                        forwardingBusy = false
+                                        result.onSuccess { forwardingMessage = null; refresh() }
+                                            .onFailure { forwardingError = it.message }
+                                    }
+                                }.start()
+                            }) {
+                                Text(target.title, modifier = Modifier.fillMaxWidth(), color = Color.White)
+                            }
+                        }
+                    }
+                    Text("এই সংস্করণে Text Message Forward করা যাবে।", color = MutedText, fontSize = 10.sp)
+                }
+            },
+            confirmButton = { TextButton(onClick = { forwardingMessage = null }, enabled = !forwardingBusy) { Text("Close") } }
+        )
     }
     if (editTarget != null) {
         AlertDialog(

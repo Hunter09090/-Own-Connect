@@ -1,6 +1,14 @@
 package com.hunter09090.ownconnect
 
 import android.content.Context
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.content.SharedPreferences
@@ -35,6 +43,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
@@ -47,6 +57,13 @@ import androidx.compose.ui.unit.sp
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -64,6 +81,10 @@ private val CardBg = Color(0xFF19243A)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel("own_connect_messages", "Own Connect messages", NotificationManager.IMPORTANCE_DEFAULT)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Blue, secondary = Mint, background = AppBg, surface = CardBg
@@ -88,8 +109,8 @@ private data class AuthResult(
     val session: AuthSession? = null
 )
 
-private data class Member(val id: String, val name: String, val bio: String, val lastSeenAt: String? = null)
-private data class InboxItem(val conversationId: String, val member: Member, val preview: String, val previewAt: String, val unread: Boolean)
+private data class Member(val id: String, val name: String, val bio: String, val lastSeenAt: String? = null, val avatarPath: String? = null)
+private data class InboxItem(val conversationId: String, val member: Member, val preview: String, val previewAt: String, val unread: Boolean, val lastSenderId: String? = null)
 private data class GroupItem(val id: String, val title: String)
 private data class GroupMember(val id: String, val name: String, val bio: String, val role: String, val joinedAt: String)
 private data class ChatMessage(
@@ -235,24 +256,24 @@ private object SupabaseAuth {
 private object SupabaseChat {
     fun members(session: AuthSession): List<Member> {
         // Keep the member directory independent of the optional presence column.
-        val path = "/rest/v1/profiles?select=id,display_name,bio&id=neq.${session.userId}&order=display_name.asc&limit=100"
+        val path = "/rest/v1/profiles?select=id,display_name,bio,avatar_url,last_seen_at&id=neq.${session.userId}&order=display_name.asc&limit=100"
         val r = SupabaseHttp.request("GET", path, token = session.accessToken)
         if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
         val arr = JSONArray(r.second)
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
-            Member(o.optString("id"), o.optString("display_name").ifBlank { "Own Connect member" }, o.optString("bio"), null)
+            Member(o.optString("id"), o.optString("display_name").ifBlank { "Own Connect member" }, o.optString("bio"), o.optString("last_seen_at").takeIf { it.isNotBlank() && it != "null" }, o.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" })
         }
     }
 
     fun myProfile(session: AuthSession): Member {
-        val path = "/rest/v1/profiles?select=id,display_name,bio&id=eq.${session.userId}&limit=1"
+        val path = "/rest/v1/profiles?select=id,display_name,bio,avatar_url,last_seen_at&id=eq.${session.userId}&limit=1"
         val r = SupabaseHttp.request("GET", path, token = session.accessToken)
         if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
         val rows = JSONArray(r.second)
         if (rows.length() == 0) throw IllegalStateException("আপনার Profile পাওয়া যায়নি।")
         val p = rows.getJSONObject(0)
-        return Member(p.optString("id"), p.optString("display_name"), p.optString("bio"))
+        return Member(p.optString("id"), p.optString("display_name"), p.optString("bio"), p.optString("last_seen_at").takeIf { it.isNotBlank() && it != "null" }, p.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" })
     }
 
     fun updateProfile(session: AuthSession, name: String, bio: String) {
@@ -262,7 +283,38 @@ private object SupabaseChat {
         if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
     }
     fun touchPresence(session: AuthSession) {
-        // Presence heartbeat is paused until the database migration is confirmed.
+        val payload = JSONObject().put("last_seen_at", java.time.Instant.now().toString())
+        val r = SupabaseHttp.request("PATCH", "/rest/v1/profiles?id=eq.${session.userId}", payload, session.accessToken, "return=minimal")
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+    }
+    fun uploadAvatar(context: Context, session: AuthSession, uri: Uri): String {
+        val resolver = context.contentResolver
+        val mime = resolver.getType(uri) ?: "image/jpeg"
+        if (mime !in setOf("image/jpeg", "image/png", "image/webp")) throw IllegalStateException("JPG, PNG বা WEBP ছবি বেছে নিন।")
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("ছবিটি পড়া যাচ্ছে না।")
+        if (bytes.isEmpty() || bytes.size > 5 * 1024 * 1024) throw IllegalStateException("Profile photo সর্বোচ্চ 5 MB হতে পারবে।")
+        val ext = when (mime) { "image/png" -> "png"; "image/webp" -> "webp"; else -> "jpg" }
+        val path = "${session.userId}/${java.util.UUID.randomUUID()}.$ext"
+        val encoded = path.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8") }
+        val c = URL(SupabaseHttp.BASE.trimEnd('/') + "/storage/v1/object/own-connect-avatars/$encoded").openConnection() as HttpURLConnection
+        val status = try {
+            c.requestMethod = "POST"; c.connectTimeout = 20000; c.readTimeout = 30000; c.doOutput = true
+            c.setRequestProperty("apikey", SupabaseHttp.KEY); c.setRequestProperty("Authorization", "Bearer ${session.accessToken}")
+            c.setRequestProperty("Content-Type", mime); c.setRequestProperty("x-upsert", "false")
+            c.outputStream.use { it.write(bytes) }; c.responseCode
+        } finally { c.disconnect() }
+        if (status !in 200..299) throw IllegalStateException("Avatar upload ব্যর্থ (HTTP $status)। Migration 013 চালানো হয়েছে কি না দেখুন।")
+        val patch = SupabaseHttp.request("PATCH", "/rest/v1/profiles?id=eq.${session.userId}", JSONObject().put("avatar_url", path), session.accessToken, "return=minimal")
+        if (patch.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(patch.second))
+        return path
+    }
+    fun signedAvatarUrl(session: AuthSession, path: String): String {
+        val encoded = path.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8") }
+        val r = SupabaseHttp.request("POST", "/storage/v1/object/sign/own-connect-avatars/$encoded", JSONObject().put("expiresIn", 3600), session.accessToken)
+        if (r.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(r.second))
+        val signed = JSONObject(r.second).optString("signedURL")
+        if (signed.isBlank()) throw IllegalStateException("Avatar link তৈরি করা যায়নি।")
+        return if (signed.startsWith("http")) signed else SupabaseHttp.BASE.trimEnd('/') + if (signed.startsWith("/storage/v1/")) signed else "/storage/v1/" + signed.removePrefix("/")
     }
     fun markRead(session: AuthSession, cid: String) {
         val r = SupabaseHttp.request("PATCH", "/rest/v1/conversation_members?conversation_id=eq.$cid&user_id=eq.${session.userId}",
@@ -286,18 +338,18 @@ private object SupabaseChat {
             if (p.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(p.second))
             val peers=JSONArray(p.second); if(peers.length()==0) continue
             val peerId=peers.getJSONObject(0).optString("user_id")
-            val pr=SupabaseHttp.request("GET", "/rest/v1/profiles?select=id,display_name,bio&id=eq.$peerId&limit=1", token=session.accessToken)
+            val pr=SupabaseHttp.request("GET", "/rest/v1/profiles?select=id,display_name,bio,avatar_url,last_seen_at&id=eq.$peerId&limit=1", token=session.accessToken)
             if(pr.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(pr.second))
             val profiles=JSONArray(pr.second); if(profiles.length()==0) continue
             val profile=profiles.getJSONObject(0)
-            val member=Member(profile.optString("id"),profile.optString("display_name").ifBlank{"Own Connect member"},profile.optString("bio"),null)
+            val member=Member(profile.optString("id"),profile.optString("display_name").ifBlank{"Own Connect member"},profile.optString("bio"),profile.optString("last_seen_at").takeIf { it.isNotBlank() && it != "null" },profile.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" })
             val mr=SupabaseHttp.request("GET", "/rest/v1/messages?select=sender_id,body,created_at&conversation_id=eq.$cid&order=created_at.desc&limit=1", token=session.accessToken)
             if(mr.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(mr.second))
             val msgs=JSONArray(mr.second); val last=if(msgs.length()==0)null else msgs.getJSONObject(0)
             val at=last?.optString("created_at").orEmpty(); val sender=last?.optString("sender_id").orEmpty()
             val preview=when { last==null -> "কথোপকথন শুরু করুন"; sender==session.userId -> "আপনি: "+last.optString("body"); else -> last.optString("body") }
             val unread=sender.isNotBlank() && sender!=session.userId && (ownRead.isBlank() || ownRead=="null" || at>ownRead)
-            out.add(InboxItem(cid,member,preview,at,unread))
+            out.add(InboxItem(cid,member,preview,at,unread,sender))
         }
         return out.sortedByDescending { it.previewAt }
     }
@@ -1322,6 +1374,89 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
             dismissButton = { TextButton(onClick = { editTarget = null }) { Text("Cancel") } }
         )
     }
+}
+
+
+@Composable
+private fun AvatarView(session: AuthSession, path: String?, name: String, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    var bitmap by remember(path) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(path) {
+        bitmap = if (path.isNullOrBlank()) null else withContext(Dispatchers.IO) {
+            runCatching {
+                val url = SupabaseChat.signedAvatarUrl(session, path)
+                val bytes = URL(url).openStream().use { it.readBytes() }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val sample = if (bounds.outWidth > 512 || bounds.outHeight > 512) 4 else 1
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            }.getOrNull()
+        }
+    }
+    Box(modifier.size(size).background(Color(0xFF263B60), CircleShape), contentAlignment = Alignment.Center) {
+        if (bitmap != null) Image(bitmap!!.asImageBitmap(), contentDescription = "$name profile photo",
+            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Text(name.take(1).uppercase(), color = Mint, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun PrivateImagePreview(session: AuthSession, path: String, onClick: () -> Unit) {
+    var bitmap by remember(path) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(path) { mutableStateOf(false) }
+    LaunchedEffect(path) {
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val url = SupabaseChat.signedAttachmentUrl(session, path)
+                val bytes = URL(url).openStream().use { it.readBytes() }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val sample = when {
+                    bounds.outWidth > 1800 || bounds.outHeight > 1800 -> 4
+                    bounds.outWidth > 900 || bounds.outHeight > 900 -> 2
+                    else -> 1
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            }
+        }
+        bitmap = loaded.getOrNull()
+        failed = loaded.isFailure
+    }
+    if (bitmap != null) {
+        Image(bitmap!!.asImageBitmap(), contentDescription = "Shared image",
+            modifier = Modifier.widthIn(max = 260.dp).heightIn(max = 260.dp).clickable(onClick = onClick),
+            contentScale = ContentScale.Fit)
+    } else {
+        Text(if (failed) "ছবি লোড হয়নি · Tap to open" else "ছবি লোড হচ্ছে…",
+            color = Color(0xFFB5C0D2), fontSize = 11.sp, modifier = Modifier.clickable(onClick = onClick).padding(vertical = 8.dp))
+    }
+}
+
+private fun showIncomingNotification(context: Context, item: InboxItem) {
+    if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+    if (ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+    val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+    val pending = launch?.let { PendingIntent.getActivity(context, item.conversationId.hashCode(), it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE) }
+    val notification = NotificationCompat.Builder(context, "own_connect_messages")
+        .setSmallIcon(R.drawable.own_connect_logo)
+        .setContentTitle(item.member.name)
+        .setContentText(item.preview.take(120))
+        .setAutoCancel(true)
+        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .setContentIntent(pending)
+        .build()
+    NotificationManagerCompat.from(context).notify(item.conversationId.hashCode(), notification)
+}
+
+private fun formatPresence(raw: String?): String {
+    if (raw.isNullOrBlank()) return "Offline"
+    return runCatching {
+        val minutes = java.time.Duration.between(java.time.Instant.parse(raw), java.time.Instant.now()).toMinutes().coerceAtLeast(0)
+        when {
+            minutes < 2 -> "Online"
+            minutes < 60 -> "Active $minutes min ago"
+            else -> "Last seen " + SimpleDateFormat("dd MMM, h:mm a", Locale.getDefault()).format(Date.from(java.time.Instant.parse(raw)))
+        }
+    }.getOrDefault("Offline")
 }
 
 private fun formatTime(raw: String): String = runCatching {

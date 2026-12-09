@@ -1122,6 +1122,18 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
             }
         }.start()
     }
+    fun openAttachment(path: String?) {
+        if (path.isNullOrBlank()) return
+        Thread {
+            val result = runCatching { SupabaseChat.signedAttachmentUrl(session, path) }
+            Handler(Looper.getMainLooper()).post {
+                result.onSuccess { url ->
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                        .onFailure { error = "ফাইল খোলার অ্যাপ পাওয়া যায়নি।" }
+                }.onFailure { error = it.message }
+            }
+        }.start()
+    }
     var uploading by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
@@ -1130,6 +1142,10 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     var voiceUploading by remember { mutableStateOf(false) }
     var playingMessageId by remember { mutableStateOf<String?>(null) }
     var voicePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var voicePaused by remember { mutableStateOf(false) }
+    var playbackPositionMs by remember { mutableIntStateOf(0) }
+    var playbackDurationMs by remember { mutableIntStateOf(0) }
+    var playbackSpeed by remember { mutableFloatStateOf(1f) }
 
     val startRecording: () -> Unit = {
         try {
@@ -1186,16 +1202,32 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startRecording() else error = "Voice পাঠাতে Microphone permission চালু করতে হবে।"
     }
+    val cancelRecording: () -> Unit = {
+        val activeRecorder = recorder
+        val path = recordingPath
+        recorder = null
+        recordingPath = null
+        recording = false
+        recordingSeconds = 0
+        runCatching { activeRecorder?.stop() }
+        runCatching { activeRecorder?.release() }
+        if (!path.isNullOrBlank()) java.io.File(path).delete()
+        error = null
+    }
     val playVoice: (ChatMessage) -> Unit = { message ->
         if (playingMessageId == message.id) {
-            runCatching { voicePlayer?.stop() }
-            runCatching { voicePlayer?.release() }
-            voicePlayer = null
-            playingMessageId = null
+            val current = voicePlayer
+            if (current != null) {
+                if (current.isPlaying) { current.pause(); voicePaused = true }
+                else { current.start(); voicePaused = false }
+            }
         } else {
             runCatching { voicePlayer?.release() }
             voicePlayer = null
             playingMessageId = message.id
+            voicePaused = false
+            playbackPositionMs = 0
+            playbackDurationMs = 0
             Thread {
                 val result = runCatching {
                     val path = message.attachmentPath ?: throw IllegalStateException("Voice file missing")
@@ -1205,18 +1237,37 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                     player.setOnCompletionListener {
                         it.release()
                         Handler(Looper.getMainLooper()).post {
-                            if (playingMessageId == message.id) { voicePlayer = null; playingMessageId = null }
+                            if (playingMessageId == message.id) {
+                                voicePlayer = null; playingMessageId = null; voicePaused = false
+                                playbackPositionMs = 0
+                            }
                         }
                     }
                     player.prepare()
+                    if (Build.VERSION.SDK_INT >= 23) player.playbackParams = player.playbackParams.setSpeed(playbackSpeed)
                     player.start()
                     player
                 }
                 Handler(Looper.getMainLooper()).post {
-                    result.onSuccess { voicePlayer = it }
-                        .onFailure { playingMessageId = null; error = "Voice চালানো যায়নি: ${it.message}" }
+                    result.onSuccess {
+                        voicePlayer = it
+                        playbackDurationMs = it.duration.coerceAtLeast(0)
+                        voicePaused = false
+                    }.onFailure { playingMessageId = null; error = "Voice চালানো যায়নি: \${it.message}" }
                 }
             }.start()
+        }
+    }
+    LaunchedEffect(playingMessageId, voicePaused) {
+        while (playingMessageId != null && !voicePaused) {
+            val player = voicePlayer
+            if (player != null) {
+                runCatching {
+                    playbackPositionMs = player.currentPosition
+                    playbackDurationMs = player.duration.coerceAtLeast(0)
+                }
+            }
+            delay(250)
         }
     }
     LaunchedEffect(recording) {
@@ -1273,17 +1324,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                         Column(
                             Modifier.widthIn(max = bubbleMaxWidth)
                                 .clickable(enabled = msg.deletedAt == null && msg.messageType != "voice") {
-                                    if (msg.attachmentPath != null) {
-                                        Thread {
-                                            val result = runCatching { SupabaseChat.signedAttachmentUrl(session, msg.attachmentPath) }
-                                            Handler(Looper.getMainLooper()).post {
-                                                result.onSuccess { url ->
-                                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                                                        .onFailure { error = "ফাইল খোলার অ্যাপ পাওয়া যায়নি।" }
-                                                }.onFailure { error = it.message }
-                                            }
-                                        }.start()
-                                    } else replyTarget = msg
+                                    if (msg.attachmentPath != null) openAttachment(msg.attachmentPath) else replyTarget = msg
                                 }
                                 .background(if (mine) Color(0xFF244A75) else CardBg, RoundedCornerShape(16.dp))
                                 .padding(horizontal = 13.dp, vertical = 9.dp)
@@ -1294,19 +1335,49 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                 PrivateImagePreview(session, msg.attachmentPath) { openAttachment(msg.attachmentPath) }
                                 Text(msg.body, color = Color(0xFFDCE6F5), fontSize = 10.sp)
                             } else if (msg.messageType == "voice" && msg.attachmentPath != null && msg.deletedAt == null) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Button(onClick = { playVoice(msg) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = AppBg)) {
-                                        Icon(
-                                            imageVector = if (playingMessageId == msg.id) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                            contentDescription = if (playingMessageId == msg.id) "Pause voice" else "Play voice",
-                                            modifier = Modifier.size(22.dp)
-                                        )
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Button(onClick = { playVoice(msg) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = AppBg)) {
+                                            Icon(
+                                                imageVector = if (playingMessageId == msg.id && !voicePaused) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                                contentDescription = if (playingMessageId == msg.id && !voicePaused) "Pause voice" else "Play voice",
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Voice message", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(msg.body.substringAfter("·").trim().ifBlank { "Audio" }, color = Color(0xFFB5C0D2), fontSize = 10.sp)
+                                        }
+                                        TextButton(enabled = playingMessageId == msg.id, onClick = {
+                                            val next = when (playbackSpeed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
+                                            playbackSpeed = next
+                                            if (Build.VERSION.SDK_INT >= 23) runCatching { voicePlayer?.playbackParams = voicePlayer?.playbackParams?.setSpeed(next) }
+                                        }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+                                            Text(if (playingMessageId == msg.id) "\${playbackSpeed}x" else "1x", color = Mint, fontSize = 11.sp)
+                                        }
                                     }
-                                    Spacer(Modifier.width(8.dp))
-                                    Column {
-                                        Text("Voice message", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                        Text(msg.body.substringAfter("·").trim().ifBlank { "Audio" }, color = Color(0xFFB5C0D2), fontSize = 10.sp)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        repeat(24) { index ->
+                                            val heights = listOf(7,12,17,10,21,14,8,18,12,23,15,9,19,13,22,10,16,7,20,12,17,9,14,19)
+                                            Box(Modifier.width(3.dp).height(heights[index].dp).background(
+                                                if (playingMessageId == msg.id && playbackDurationMs > 0 && index < (playbackPositionMs.toFloat()/playbackDurationMs).coerceIn(0f,1f)*24f) Mint else Color(0xFF70819C),
+                                                CircleShape))
+                                        }
+                                    }
+                                    if (playingMessageId == msg.id && playbackDurationMs > 0) {
+                                        Slider(
+                                            value = (playbackPositionMs.toFloat()/playbackDurationMs).coerceIn(0f,1f),
+                                            onValueChange = { fraction ->
+                                                playbackPositionMs = (fraction * playbackDurationMs).toInt()
+                                                runCatching { voicePlayer?.seekTo(playbackPositionMs) }
+                                            },
+                                            modifier = Modifier.widthIn(max = 220.dp),
+                                            colors = SliderDefaults.colors(thumbColor = Mint, activeTrackColor = Mint)
+                                        )
+                                        Text("\${formatDuration(playbackPositionMs)} / \${formatDuration(playbackDurationMs)}",
+                                            color = Color(0xFFB5C0D2), fontSize = 9.sp)
                                     }
                                 }
                             } else {
@@ -1394,11 +1465,14 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
             if (!recording) CircularProgressIndicator(Modifier.size(14.dp), color = Mint, strokeWidth = 2.dp)
             Spacer(Modifier.width(8.dp))
             Text(
-                when { recording -> "● Recording · ${recordingSeconds}s / 120s · ■ চাপলে পাঠানো হবে"; voiceUploading -> "Voice upload হচ্ছে…"; else -> "Attachment upload হচ্ছে…" },
-                color = if (recording) Color(0xFFFF8888) else Mint, fontSize = 10.sp
+                when { recording -> "● Recording · \${recordingSeconds}s / 120s"; voiceUploading -> "Voice upload হচ্ছে…"; else -> "Attachment upload হচ্ছে…" },
+                Modifier.weight(1f), color = if (recording) Color(0xFFFF8888) else Mint, fontSize = 10.sp
             )
+            if (recording) TextButton(onClick = cancelRecording, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                Text("Cancel", color = Color(0xFFFF9999), fontSize = 11.sp)
+            }
         }
-        Text("Mic দিয়ে ভয়েস রেকর্ড · সর্বোচ্চ ২ মিনিট | ＋ দিয়ে ছবি/PDF/Office/ZIP · সর্বোচ্চ 15 MB",
+        Text("Mic: voice note (2 min) · ＋: photo / PDF / Office / ZIP (15 MB max)",
             Modifier.fillMaxWidth(), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center)
     }
     if (editTarget != null) {
@@ -1504,6 +1578,11 @@ private fun formatPresence(raw: String?): String {
             else -> "Last seen " + SimpleDateFormat("dd MMM, h:mm a", Locale.getDefault()).format(Date.from(java.time.Instant.parse(raw)))
         }
     }.getOrDefault("Offline")
+}
+
+private fun formatDuration(milliseconds: Int): String {
+    val seconds = (milliseconds.coerceAtLeast(0) / 1000)
+    return String.format(Locale.getDefault(), "%d:%02d", seconds / 60, seconds % 60)
 }
 
 private fun formatTime(raw: String): String = runCatching {

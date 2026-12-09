@@ -34,9 +34,9 @@ Open the **Actions** tab and download the `Own-Connect-debug` artifact from a su
 5. Run `supabase/migrations/011_v120_private_media_storage.sql` to enable private image/file sharing.
 6. Run `supabase/migrations/012_v140_voice_message_storage.sql` to enable M4A voice messages if not already applied.
 7. Run `supabase/migrations/013_v150_private_profile_avatars.sql` to enable private profile photos.
-9. Run `supabase/migrations/014_v170_reactions_pins_typing.sql` to enable message reactions, pinned messages, and typing indicators.
-10. Signup remains invitation-only. Never put a plain invitation code, service-role key, or other secret in this repository.
-11. Keep the project URL and publishable/anon key in app configuration only. Never use the service-role key in the Android app or commit secrets.
+8. Run `supabase/migrations/014_v170_reactions_pins_typing.sql` to enable message reactions, pinned messages, and typing indicators.
+9. Signup remains invitation-only. Never put a plain invitation code, service-role key, or other secret in this repository.
+10. Keep the project URL and publishable/anon key in app configuration only. Never use the service-role key in the Android app or commit secrets.
 
 ## Security and cost notes
 

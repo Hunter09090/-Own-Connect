@@ -1431,64 +1431,102 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                 Text("Replying: ${replyTarget!!.body.take(48)}", Modifier.weight(1f), color = Mint, fontSize = 11.sp, maxLines = 1)
                 TextButton(onClick = { replyTarget = null }) { Text("Cancel", color = Color.LightGray) }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedButton(onClick = { attachmentPicker.launch(arrayOf("*/*")) }, enabled = !sending && !uploading && !recording && !voiceUploading,
-                    modifier = Modifier.size(44.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp)) {
-                    Text("＋", fontSize = 20.sp)
-                }
-                OutlinedButton(
-                    onClick = { if (recording) stopRecording() else microphonePermission.launch(android.Manifest.permission.RECORD_AUDIO) },
-                    enabled = !sending && !uploading && !voiceUploading,
-                    modifier = Modifier.size(44.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = if (recording) Color(0xFFFF7777) else Mint)
+            if (recording || recordingPath != null) {
+                Row(
+                    Modifier.fillMaxWidth().background(ElevatedBg, RoundedCornerShape(20.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = if (recording) Icons.Filled.Stop else Icons.Filled.Mic,
-                        contentDescription = if (recording) "Stop recording and send" else "Record voice message",
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                OutlinedTextField(
-                    value = draft, onValueChange = { draft = it },
-                    modifier = Modifier.weight(1f).heightIn(min = 50.dp),
-                    placeholder = { Text("Message", maxLines = 1, fontSize = 13.sp) },
-                    shape = RoundedCornerShape(18.dp), maxLines = 2, singleLine = false,
-                    enabled = !sending && !uploading && !recording && !voiceUploading,
-                    textStyle = LocalTextStyle.current.copy(fontSize = 14.sp)
-                )
-                Button(onClick = {
-                    val text = draft.trim()
-                    if (text.isNotEmpty() && !sending) {
-                        sending = true
-                        Thread {
-                            val result = runCatching { SupabaseChat.send(session, conversationId, text, replyTarget?.id) }
-                            Handler(Looper.getMainLooper()).post {
-                                sending = false
-                                result.onSuccess { draft = ""; replyTarget = null; refresh() }.onFailure { error = it.message }
+                    Box(Modifier.size(10.dp).background(Color(0xFFFF626D), CircleShape))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(if (recording) "Recording voice message" else "Voice message ready",
+                            color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            repeat(18) { index ->
+                                val heights = listOf(8,14,10,19,12,22,9,16,24,11,18,8,20,13,23,10,16,12)
+                                Box(Modifier.width(3.dp).height(heights[index].dp).background(
+                                    if (recording) Color(0xFFFF727B) else Mint, CircleShape))
                             }
-                        }.start()
+                            Spacer(Modifier.width(5.dp))
+                            Text(formatDuration(recordingSeconds * 1000) + " / 2:00",
+                                color = MutedText, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
-                }, enabled = draft.trim().isNotEmpty() && !sending && !uploading && !recording && !voiceUploading,
-                    shape = CircleShape, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 13.dp),
-                    modifier = Modifier.height(48.dp)) {
-                    if (sending) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                    else Text("➤", fontSize = 17.sp)
+                    TextButton(onClick = cancelRecording, enabled = !voiceUploading,
+                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 5.dp)) {
+                        Text("Cancel", color = Color(0xFFFF9A9F), fontSize = 11.sp)
+                    }
+                    Button(
+                        onClick = sendRecording,
+                        enabled = !voiceUploading && recordingPath != null,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(46.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = AppBg)
+                    ) {
+                        if (voiceUploading) CircularProgressIndicator(Modifier.size(18.dp), color = AppBg, strokeWidth = 2.dp)
+                        else Text("➤", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    OutlinedButton(onClick = { attachmentPicker.launch(arrayOf("*/*")) }, enabled = !sending && !uploading && !voiceUploading,
+                        modifier = Modifier.size(46.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MutedText)) {
+                        Text("＋", fontSize = 21.sp)
+                    }
+                    OutlinedTextField(
+                        value = draft, onValueChange = { draft = it },
+                        modifier = Modifier.weight(1f).heightIn(min = 50.dp),
+                        placeholder = { Text("Message", maxLines = 1, fontSize = 13.sp) },
+                        shape = RoundedCornerShape(22.dp), maxLines = 3, singleLine = false,
+                        enabled = !sending && !uploading && !voiceUploading,
+                        textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Mint, unfocusedBorderColor = Color(0xFF34435B),
+                            focusedContainerColor = ElevatedBg, unfocusedContainerColor = ElevatedBg
+                        )
+                    )
+                    if (draft.isBlank()) {
+                        OutlinedButton(
+                            onClick = { microphonePermission.launch(android.Manifest.permission.RECORD_AUDIO) },
+                            enabled = !sending && !uploading && !voiceUploading,
+                            modifier = Modifier.size(46.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Mint)
+                        ) { Icon(Icons.Filled.Mic, contentDescription = "Record voice message", modifier = Modifier.size(22.dp)) }
+                    } else {
+                        Button(onClick = {
+                            val text = draft.trim()
+                            if (text.isNotEmpty() && !sending) {
+                                sending = true
+                                Thread {
+                                    val result = runCatching { SupabaseChat.send(session, conversationId, text, replyTarget?.id) }
+                                    Handler(Looper.getMainLooper()).post {
+                                        sending = false
+                                        result.onSuccess { draft = ""; replyTarget = null; refresh() }.onFailure { error = it.message }
+                                    }
+                                }.start()
+                            }
+                        }, enabled = draft.trim().isNotEmpty() && !sending && !uploading && !voiceUploading,
+                            shape = CircleShape, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)) {
+                            if (sending) CircularProgressIndicator(Modifier.size(17.dp), color = Color.White, strokeWidth = 2.dp)
+                            else Text("➤", fontSize = 20.sp)
+                        }
+                    }
                 }
             }
-        }
-        if (recording || voiceUploading || uploading) Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (!recording) CircularProgressIndicator(Modifier.size(14.dp), color = Mint, strokeWidth = 2.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                when { recording -> "● Recording · \${recordingSeconds}s / 120s"; voiceUploading -> "Voice upload হচ্ছে…"; else -> "Attachment upload হচ্ছে…" },
-                Modifier.weight(1f), color = if (recording) Color(0xFFFF8888) else Mint, fontSize = 10.sp
-            )
-            if (recording) TextButton(onClick = cancelRecording, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                Text("Cancel", color = Color(0xFFFF9999), fontSize = 11.sp)
+            if (voiceUploading || uploading) Row(
+                Modifier.fillMaxWidth().padding(top = 7.dp, start = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(Modifier.size(13.dp), color = Mint, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(if (voiceUploading) "Voice message sending…" else "Attachment uploading…",
+                    color = Mint, fontSize = 10.sp)
             }
         }
-        Text("Mic: voice note (2 min) · ＋: photo / PDF / Office / ZIP (15 MB max)",
-            Modifier.fillMaxWidth(), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center)
+        Text("Voice notes up to 2 min · Photos and files up to 15 MB",
+            Modifier.fillMaxWidth().padding(top = 5.dp), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center)
     }
     if (editTarget != null) {
         AlertDialog(

@@ -93,8 +93,26 @@ private val ElevatedBg = Color(0xFF172238)
 private val MutedText = Color(0xFFA0AEC4)
 
 class MainActivity : ComponentActivity() {
+    private fun saveIncomingCallIntent(source: Intent?) {
+        val callId = source?.getStringExtra("own_connect_call_id").orEmpty()
+        val conversationId = source?.getStringExtra("own_connect_conversation_id").orEmpty()
+        if (callId.isNotBlank() && conversationId.isNotBlank()) {
+            getSharedPreferences("own_connect_call_intent", MODE_PRIVATE).edit()
+                .putString("call_id", callId)
+                .putString("conversation_id", conversationId)
+                .apply()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        saveIncomingCallIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        saveIncomingCallIntent(intent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel("own_connect_messages", "Own Connect messages", NotificationManager.IMPORTANCE_DEFAULT)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -945,6 +963,17 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                     if (old != null && item.lastSenderId != session.userId && item.previewAt.isNotBlank() && item.previewAt > old.previewAt) showIncomingNotification(context, item)
                 }
                 inbox = fresh
+                val pendingConversation = context.getSharedPreferences("own_connect_call_intent", Context.MODE_PRIVATE)
+                    .getString("conversation_id", null)
+                if (!pendingConversation.isNullOrBlank()) {
+                    val pendingChat = fresh.firstOrNull { it.conversationId == pendingConversation }
+                    if (pendingChat != null) {
+                        activeMember = pendingChat.member
+                        activeConversation = pendingChat.conversationId
+                        context.getSharedPreferences("own_connect_call_intent", Context.MODE_PRIVATE)
+                            .edit().clear().apply()
+                    }
+                }
             }.onFailure { error=it.message }
         }
     }.start() }

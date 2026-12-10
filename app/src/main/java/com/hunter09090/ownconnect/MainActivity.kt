@@ -746,7 +746,7 @@ private fun OwnConnectScreen(context: Context) {
 
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val pagePadding = if (screenWidthDp >= 600) 32.dp else 18.dp
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14213D), AppBg))).imePadding().padding(horizontal = pagePadding, vertical = 16.dp)) {
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF18264A), Color(0xFF0D1426), AppBg))).imePadding().padding(horizontal = pagePadding, vertical = 16.dp)) {
         when {
             restoring -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 CircularProgressIndicator(color = Mint); Spacer(Modifier.height(12.dp))
@@ -761,15 +761,23 @@ private fun OwnConnectScreen(context: Context) {
                 }.start()
             })
             else -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Image(painter = painterResource(R.drawable.own_connect_logo), contentDescription = "Own Connect logo", modifier = Modifier.size(92.dp))
+                Box(Modifier.size(112.dp).background(Brush.linearGradient(listOf(Color(0xFF5D5CCB), Color(0xFF267F91))), CircleShape), contentAlignment = Alignment.Center) {
+                    Image(painter = painterResource(R.drawable.own_connect_logo), contentDescription = "Own Connect logo", modifier = Modifier.size(78.dp))
+                }
                 Spacer(Modifier.height(14.dp))
-                Text("Own Connect", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp)
-                Text("Your people. Your private space.", color = MutedText, fontSize = 13.sp)
+                Text("Own Connect", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.9).sp)
+                Text("A quieter, closer space for your people.", color = Color(0xFFB8C5DC), fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(6.dp).background(Mint, CircleShape))
+                    Text("PRIVATE • INVITATION ONLY", color = Mint, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+                }
                 Spacer(Modifier.height(26.dp))
-                Card(Modifier.fillMaxWidth().widthIn(max = 480.dp), shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = ElevatedBg)) {
+                Card(Modifier.fillMaxWidth().widthIn(max = 480.dp), shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF121D32)), elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)) {
                     Column(Modifier.padding(if (screenWidthDp >= 600) 26.dp else 18.dp)) {
-                        Text(when { signUp -> "Create your account"; forgot -> "Reset password"; else -> "Welcome back" }, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(16.dp))
+                        Text(when { signUp -> "Create your account"; forgot -> "Reset password"; else -> "Welcome back" }, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.35).sp)
+                        Text(when { signUp -> "Your private circle starts here."; forgot -> "We’ll email you a secure reset link."; else -> "Sign in to continue your conversations." }, color = MutedText, fontSize = 11.sp)
+                        Spacer(Modifier.height(18.dp))
                         if (signUp) {
                             OutlinedTextField(displayName, { displayName = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Your name") }, enabled = !busy)
                             Spacer(Modifier.height(10.dp))
@@ -805,7 +813,7 @@ private fun OwnConnectScreen(context: Context) {
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Text("PRIVATE BY INVITATION  •  VERSION 1.7.1", color = Mint, fontSize = 10.sp)
+                Text("PRIVATE BY INVITATION  •  VERSION 1.8.1", color = Color(0xFF8190AA), fontSize = 9.sp, letterSpacing = 1.15.sp)
             }
         }
     }
@@ -919,8 +927,8 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
             }
         }
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth().background(Color(0xFF111A2C), RoundedCornerShape(19.dp)).padding(5.dp)) {
-            listOf("inbox" to "Messages", "members" to "People", "groups" to "Groups").forEach { (key, label) ->
+        Row(Modifier.fillMaxWidth().background(Color(0xFF111B2D), RoundedCornerShape(19.dp)).padding(5.dp)) {
+            listOf("inbox" to "✉  Messages", "members" to "◎  People", "groups" to "◈  Groups").forEach { (key, label) ->
                 Box(
                     Modifier.weight(1f)
                         .background(if (tab == key) Brush.linearGradient(listOf(Color(0xFF5B63B8), Color(0xFF287D87))) else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)), RoundedCornerShape(14.dp))
@@ -937,8 +945,8 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         if(tab=="inbox") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Messages", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text("${inbox.size} conversations", color = MutedText, fontSize = 11.sp)
+                    Text("Messages", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.55).sp)
+                    Text("${inbox.size} conversations  •  ${inbox.count { it.unread }} unread", color = MutedText, fontSize = 11.sp)
                 }
                 TextButton(onClick = { loadInbox() }) { Text("Refresh", color = Mint, fontSize = 12.sp) }
             }
@@ -968,7 +976,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                 Text("No matching conversations", color = MutedText, fontSize = 12.sp)
             } else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 10.dp)) {
                 items(visibleInbox,key={it.conversationId}) { item ->
-                    Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF1A2942), Color(0xFF121C30))), RoundedCornerShape(21.dp)).clickable { activeMember=item.member; activeConversation=item.conversationId }.padding(horizontal = 15.dp, vertical = 16.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF1C2B46), Color(0xFF121D31))), RoundedCornerShape(22.dp)).clickable { activeMember=item.member; activeConversation=item.conversationId }.padding(horizontal = 16.dp, vertical = 17.dp),verticalAlignment=Alignment.CenterVertically) {
                         AvatarView(session, item.member.avatarPath, item.member.name, 50.dp)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
@@ -988,8 +996,8 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         } else if (tab == "groups") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Your Groups", color=Color.White, fontSize=20.sp, fontWeight=FontWeight.Bold)
-                    Text("Private group conversations", color=Color.LightGray, fontSize=11.sp)
+                    Text("Your Groups", color=Color.White, fontSize=23.sp, fontWeight=FontWeight.ExtraBold, letterSpacing=(-0.45).sp)
+                    Text("${groups.size} private group conversations", color=MutedText, fontSize=11.sp)
                 }
                 Button(onClick = { groupTitle=""; selectedGroupMembers=emptySet(); showCreateGroup=true }, enabled=!groupBusy) { Text("Create +") }
             }
@@ -1022,7 +1030,8 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                 }
             }
         } else {
-            Text("Your private circle",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)
+            Text("Your private circle",color=Color.White,fontSize=23.sp,fontWeight=FontWeight.ExtraBold,letterSpacing=(-0.45).sp)
+            Text("${members.size} members in your network", color=MutedText, fontSize=11.sp, modifier=Modifier.padding(top=2.dp))
             OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("Search members")})
             if(loading) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) { CircularProgressIndicator(color=Mint) }
             else if(error!=null) Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) { Text(error!!,color=Color(0xFFFF9999)); TextButton(onClick={loadMembers()}) { Text("Try again",color=Mint) } }
@@ -1536,8 +1545,8 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
             } else pendingNewMessages = (pendingNewMessages + 1).coerceAtMost(99)
         }
     }
-    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF10172A), AppBg, Color(0xFF080B14)))).imePadding().padding(horizontal = if (screenWidthDp >= 600) 24.dp else 14.dp, vertical = 10.dp)) {
-        Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF222B4B), Color(0xFF14263A), Color(0xFF172238))), RoundedCornerShape(23.dp)).padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF111A30), Color(0xFF0B1120), AppBg))).imePadding().padding(horizontal = if (screenWidthDp >= 600) 24.dp else 14.dp, vertical = 10.dp)) {
+        Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF29365B), Color(0xFF172D42), Color(0xFF142238))), RoundedCornerShape(25.dp)).padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 7.dp, vertical = 5.dp)) {
                 Text("‹", color = Mint, fontSize = 26.sp)
             }

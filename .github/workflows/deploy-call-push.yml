@@ -17,6 +17,7 @@ jobs:
 
       - name: Configure Firebase service account secret
         env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
           test -n "$FIREBASE_SERVICE_ACCOUNT"

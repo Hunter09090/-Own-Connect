@@ -22,6 +22,12 @@
    - Name: `SUPABASE_ACCESS_TOKEN`
    - Secret: Supabase personal access token
 
+### TURN relay (ভিডিও/অডিও কলের নির্ভরযোগ্যতা)
+1. https://dashboard.metered.ca/ এ free account তৈরি করুন এবং TURN Server → Credentials থেকে একটি credential তৈরি করুন।
+2. Get credential → Show API Key থেকে TURN API key নিন; Dashboard-এর app domain-ও কপি করুন (যেমন `yourappname.metered.live`)।
+3. Own Connect APK খুলে Settings → Call Connectivity-তে domain ও TURN API key বসিয়ে Save করুন।
+4. পরের কল থেকে অ্যাপ Metered-এর ICE/TURN servers ব্যবহার করবে। TURN credentials না দিলে অ্যাপ Google STUN fallback ব্যবহার করবে; কিছু mobile network বা restrictive Wi-Fi-তে তখন কল নাও লাগতে পারে।
+
 ### Deploy
 GitHub repository → Actions → Deploy Own Connect Call Push → Run workflow.
 

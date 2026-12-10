@@ -22,7 +22,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -1269,6 +1271,7 @@ private fun GroupManagementDialog(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DirectChatScreen(session: AuthSession, member: Member, conversationId: String, isGroup: Boolean = false, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -1286,6 +1289,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     var peerReadAt by remember { mutableStateOf<String?>(null) }
     var peerTyping by remember { mutableStateOf(false) }
     var forwardingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var selectedMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var forwardTargets by remember { mutableStateOf<List<ChatTarget>>(emptyList()) }
     var forwardingBusy by remember { mutableStateOf(false) }
     var forwardingError by remember { mutableStateOf<String?>(null) }
@@ -1641,6 +1645,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                     }
                 }
             }
+        }
         }
         if (pendingNewMessages > 0) {
             TextButton(onClick = {

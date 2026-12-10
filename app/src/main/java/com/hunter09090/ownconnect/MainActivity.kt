@@ -1976,7 +1976,16 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                         color = if (peerTyping || (!isGroup && formatPresence(member.lastSeenAt) == "Online")) Mint else MutedText, fontSize = 10.sp)
                 }
             }
-            if (isGroup) Text("GROUP", color = Mint, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            if (!isGroup) {
+                TextButton(onClick = { requestCallPermissions("audio") }, enabled = !callBusy && activeCall == null,
+                    contentPadding = PaddingValues(horizontal = 5.dp, vertical = 3.dp)) {
+                    Text("☎", color = Mint, fontSize = 19.sp)
+                }
+                TextButton(onClick = { requestCallPermissions("video") }, enabled = !callBusy && activeCall == null,
+                    contentPadding = PaddingValues(horizontal = 5.dp, vertical = 3.dp)) {
+                    Text("▣", color = Mint, fontSize = 18.sp)
+                }
+            } else Text("GROUP", color = Mint, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         }
         HorizontalDivider(color = Color(0xFF293650).copy(alpha = 0.7f), thickness = 0.7.dp)
         if (loading && messages.isEmpty()) {
@@ -2213,6 +2222,90 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         }
         
     }
+    if (incomingCall != null && activeCall == null) {
+        val call = incomingCall!!
+        AlertDialog(
+            onDismissRequest = { rejectIncoming(call) },
+            title = { Text(if (call.callType == "video") "Incoming video call" else "Incoming audio call") },
+            text = { Text("${member.name} আপনাকে কল করছেন।", color = Color.White) },
+            confirmButton = {
+                TextButton(enabled = !callBusy, onClick = { requestCallPermissions(call.callType, call) }) {
+                    Text("Accept", color = Mint)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !callBusy, onClick = { rejectIncoming(call) }) {
+                    Text("Reject", color = Color(0xFFFF9999))
+                }
+            },
+            containerColor = CardBg
+        )
+    }
+
+    if (activeCall != null) {
+        val call = activeCall!!
+        AlertDialog(
+            onDismissRequest = { finishCall() },
+            title = { Text(if (call.callType == "video") "Video call · ${member.name}" else "Audio call · ${member.name}", color = Color.White) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (call.callType == "video") {
+                        AndroidView(
+                            factory = { viewContext ->
+                                SurfaceViewRenderer(viewContext).also { renderer ->
+                                    callRenderer = renderer
+                                    callEngine?.attachRemoteRenderer(renderer)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(210.dp)
+                        )
+                        if (remoteVideoTrack == null) Text("অপর পক্ষের ভিডিওর অপেক্ষায়…", color = MutedText, fontSize = 11.sp)
+                    } else {
+                        AvatarView(session, member.avatarPath, member.name, 76.dp)
+                    }
+                    Text(
+                        when (callStatus) {
+                            "calling" -> "Calling…"
+                            "calling_no_push" -> "Calling… (Push notification setup pending)"
+                            "connecting" -> "Connecting…"
+                            "connected" -> formatDuration(callSeconds * 1000)
+                            "disconnected" -> "Connection interrupted…"
+                            "failed" -> "Connection failed"
+                            else -> "Call in progress"
+                        },
+                        color = if (callStatus == "connected") Mint else MutedText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            microphoneEnabled = !microphoneEnabled
+                            callEngine?.setMicrophoneEnabled(microphoneEnabled)
+                        }) { Text(if (microphoneEnabled) "Mute" else "Unmute", color = Mint) }
+                        TextButton(onClick = {
+                            speakerEnabled = !speakerEnabled
+                            audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+                            audioManager.isSpeakerphoneOn = speakerEnabled
+                        }) { Text(if (speakerEnabled) "Speaker" else "Earpiece", color = Mint) }
+                    }
+                    if (call.callType == "video") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = {
+                                cameraEnabled = !cameraEnabled
+                                callEngine?.setCameraEnabled(cameraEnabled)
+                            }) { Text(if (cameraEnabled) "Camera off" else "Camera on", color = Mint) }
+                            TextButton(onClick = { callEngine?.switchCamera() }) { Text("Switch camera", color = Mint) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { finishCall() }) { Text("End call", color = Color(0xFFFF7777)) }
+            },
+            containerColor = CardBg
+        )
+    }
+
     if (selectedMessage != null) {
         val target = selectedMessage!!
         AlertDialog(

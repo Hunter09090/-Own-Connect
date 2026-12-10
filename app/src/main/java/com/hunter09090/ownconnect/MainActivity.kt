@@ -355,6 +355,14 @@ private object SupabaseCalls {
         }
     }
 
+    fun status(session: AuthSession, callId: String): String? {
+        val response = SupabaseHttp.request("GET",
+            "/rest/v1/call_sessions?select=status&id=eq.$callId&limit=1", token = session.accessToken)
+        if (response.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(response.second))
+        val rows = JSONArray(response.second)
+        return if (rows.length() == 0) null else rows.getJSONObject(0).optString("status")
+    }
+
     fun updateStatus(session: AuthSession, callId: String, status: String) {
         val payload = JSONObject().put("status", status)
         if (status in setOf("ended", "rejected", "missed", "cancelled")) {
@@ -1565,8 +1573,10 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         val call = activeCall
         if (call != null) {
             Thread {
-                if (sendHangup) runCatching { SupabaseCalls.sendSignal(session, call.id, "hangup") }
-                runCatching { SupabaseCalls.updateStatus(session, call.id, "ended") }
+                if (sendHangup) {
+                    runCatching { SupabaseCalls.sendSignal(session, call.id, "hangup") }
+                    runCatching { SupabaseCalls.updateStatus(session, call.id, "ended") }
+                }
             }.start()
         }
         callEngine?.release()
@@ -1686,6 +1696,11 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                 if (current == null) {
                     val found = withContext(Dispatchers.IO) { runCatching { SupabaseCalls.incoming(session, conversationId) }.getOrNull() }
                     if (found != null && incomingCall?.id != found.id) incomingCall = found
+                    val waiting = incomingCall
+                    if (waiting != null) {
+                        val status = withContext(Dispatchers.IO) { runCatching { SupabaseCalls.status(session, waiting.id) }.getOrNull() }
+                        if (status != "ringing") incomingCall = null
+                    }
                 } else {
                     val signals = withContext(Dispatchers.IO) {
                         runCatching { SupabaseCalls.signals(session, current.id, lastSignalId) }.getOrDefault(emptyList())
@@ -1724,6 +1739,22 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     }
 
     LaunchedEffect(activeCall?.id, callStatus) {
+        val ringingCall = activeCall
+        if (ringingCall != null && ringingCall.callerId == session.userId &&
+            (callStatus == "calling" || callStatus == "calling_no_push")) {
+            delay(45000)
+            if (activeCall?.id == ringingCall.id && callStatus != "connected") {
+                Thread {
+                    runCatching { SupabaseCalls.updateStatus(session, ringingCall.id, "missed") }
+                    runCatching { SupabaseCalls.sendSignal(session, ringingCall.id, "hangup") }
+                }.start()
+                callEngine?.release()
+                callEngine = null
+                activeCall = null
+                callStatus = "missed"
+                callError = "কেউ কলটি গ্রহণ করেননি।"
+            }
+        }
         if (callStatus == "connected") {
             callSeconds = 0
             while (activeCall != null && callStatus == "connected") {

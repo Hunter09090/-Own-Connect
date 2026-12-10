@@ -76,12 +76,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Blue = Color(0xFF6C8CFF)
-private val Mint = Color(0xFF62E6C7)
-private val AppBg = Color(0xFF080D19)
-private val CardBg = Color(0xFF121D30)
-private val ElevatedBg = Color(0xFF1A2941)
-private val MutedText = Color(0xFF91A0B8)
+private val Blue = Color(0xFF9B8CFF)
+private val Mint = Color(0xFF69E6D0)
+private val AppBg = Color(0xFF080B14)
+private val CardBg = Color(0xFF101728)
+private val ElevatedBg = Color(0xFF172238)
+private val MutedText = Color(0xFFA0AEC4)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -897,16 +897,20 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         DirectChatScreen(session,activeMember!!,activeConversation!!,isGroup = activeMember!!.id == "group") { activeMember=null; activeConversation=null; loadInbox(); loadGroups() }
         return
     }
-    Column(Modifier.fillMaxSize().background(AppBg).padding(horizontal = if (screenWidthDp >= 600) 28.dp else 12.dp, vertical = 12.dp)) {
+    Column(Modifier.fillMaxSize()
+        .background(Brush.verticalGradient(listOf(Color(0xFF10172A), AppBg, Color(0xFF080B14))))
+        .padding(horizontal = if (screenWidthDp >= 600) 28.dp else 16.dp, vertical = 14.dp)) {
         Row(
-            Modifier.fillMaxWidth().background(ElevatedBg, RoundedCornerShape(22.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth()
+                .background(Brush.linearGradient(listOf(Color(0xFF222B4B), Color(0xFF14263A), Color(0xFF172238))), RoundedCornerShape(24.dp))
+                .padding(horizontal = 15.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Image(painterResource(R.drawable.own_connect_logo), "Own Connect logo", Modifier.size(42.dp))
+            Image(painterResource(R.drawable.own_connect_logo), "Own Connect logo", Modifier.size(46.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Own Connect", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp)
-                Text(session.email, color = MutedText, fontSize = 10.sp, maxLines = 1)
+                Text("Own Connect", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.55).sp)
+                Text("YOUR PRIVATE SPACE  •  ${session.email}", color = Color(0xFFB6C2D8), fontSize = 9.sp, maxLines = 1, letterSpacing = 0.35.sp)
             }
             AvatarView(session, profileAvatarPath, profileName.ifBlank { "U" }, 38.dp, Modifier.clickable { showProfile=true; profileError=null; loadProfile() })
             Spacer(Modifier.width(7.dp))
@@ -915,17 +919,17 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
             }
         }
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(17.dp)).padding(5.dp)) {
+        Row(Modifier.fillMaxWidth().background(Color(0xFF111A2C), RoundedCornerShape(19.dp)).padding(5.dp)) {
             listOf("inbox" to "Messages", "members" to "People", "groups" to "Groups").forEach { (key, label) ->
                 Box(
                     Modifier.weight(1f)
-                        .background(if (tab == key) Color(0xFF29476B) else Color.Transparent, RoundedCornerShape(13.dp))
+                        .background(if (tab == key) Brush.linearGradient(listOf(Color(0xFF5B63B8), Color(0xFF287D87))) else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)), RoundedCornerShape(14.dp))
                         .clickable { tab = key }
                         .padding(vertical = 12.dp, horizontal = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(label, color = if (tab == key) Mint else MutedText,
-                        fontWeight = if (tab == key) FontWeight.Bold else FontWeight.Medium, fontSize = 12.sp)
+                    Text(label, color = if (tab == key) Color.White else Color(0xFF9BAAC2),
+                        fontWeight = if (tab == key) FontWeight.Bold else FontWeight.Medium, fontSize = 12.sp, letterSpacing = 0.15.sp)
                 }
             }
         }
@@ -964,8 +968,8 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                 Text("No matching conversations", color = MutedText, fontSize = 12.sp)
             } else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 10.dp)) {
                 items(visibleInbox,key={it.conversationId}) { item ->
-                    Row(Modifier.fillMaxWidth().background(ElevatedBg, RoundedCornerShape(18.dp)).clickable { activeMember=item.member; activeConversation=item.conversationId }.padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
-                        AvatarView(session, item.member.avatarPath, item.member.name, 44.dp)
+                    Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF1A2942), Color(0xFF121C30))), RoundedCornerShape(21.dp)).clickable { activeMember=item.member; activeConversation=item.conversationId }.padding(horizontal = 15.dp, vertical = 16.dp),verticalAlignment=Alignment.CenterVertically) {
+                        AvatarView(session, item.member.avatarPath, item.member.name, 50.dp)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment=Alignment.CenterVertically) {
@@ -998,8 +1002,8 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                 }
             } else LazyColumn(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 items(groups, key={it.id}) { group ->
-                    Row(Modifier.fillMaxWidth().background(ElevatedBg, RoundedCornerShape(18.dp))
-                        .padding(14.dp), verticalAlignment=Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF1A2942), Color(0xFF121C30))), RoundedCornerShape(21.dp))
+                        .padding(horizontal = 15.dp, vertical = 15.dp), verticalAlignment=Alignment.CenterVertically) {
                         Box(Modifier.size(46.dp).background(Color(0xFF263B60), CircleShape), contentAlignment=Alignment.Center) {
                             Text("G", color=Mint, fontWeight=FontWeight.Bold, fontSize = 18.sp)
                         }
@@ -1027,7 +1031,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                 if(filtered.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) { Text("এখনো অন্য কোনো সদস্য নেই।",color=Color.LightGray) }
                 else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     items(filtered,key={it.id}) { member ->
-                        Row(Modifier.fillMaxWidth().background(ElevatedBg,RoundedCornerShape(18.dp)).clickable(enabled=!busy) {
+                        Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF1A2942), Color(0xFF121C30))),RoundedCornerShape(21.dp)).clickable(enabled=!busy) {
                             busy=true; Thread {
                                 val r=runCatching { SupabaseChat.openDirect(session,member.id) }
                                 Handler(Looper.getMainLooper()).post { busy=false; r.onSuccess { activeMember=member; activeConversation=it }.onFailure { error=it.message } }
@@ -1532,8 +1536,8 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
             } else pendingNewMessages = (pendingNewMessages + 1).coerceAtMost(99)
         }
     }
-    Column(Modifier.fillMaxSize().background(AppBg).imePadding().padding(horizontal = if (screenWidthDp >= 600) 24.dp else 12.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth().background(ElevatedBg, RoundedCornerShape(20.dp)).padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF10172A), AppBg, Color(0xFF080B14)))).imePadding().padding(horizontal = if (screenWidthDp >= 600) 24.dp else 14.dp, vertical = 10.dp)) {
+        Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF222B4B), Color(0xFF14263A), Color(0xFF172238))), RoundedCornerShape(23.dp)).padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 7.dp, vertical = 5.dp)) {
                 Text("‹", color = Mint, fontSize = 26.sp)
             }
@@ -1563,7 +1567,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                 .clickable(enabled = msg.deletedAt == null && msg.messageType != "voice") {
                                     if (msg.attachmentPath != null) openAttachment(msg.attachmentPath) else replyTarget = msg
                                 }
-                                .background(if (mine) Color(0xFF234D78) else ElevatedBg,
+                                .background(if (mine) Brush.linearGradient(listOf(Color(0xFF625FC4), Color(0xFF286C83))) else Brush.linearGradient(listOf(Color(0xFF1B2941), Color(0xFF151F32))),
                                     RoundedCornerShape(
                                         topStart = 19.dp, topEnd = 19.dp,
                                         bottomStart = if (mine) 19.dp else 5.dp,

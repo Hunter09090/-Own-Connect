@@ -1641,20 +1641,6 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                 if (msg.pinned) Text("📌 Pinned  ", color = Mint, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
                                 Text(formatTime(msg.createdAt) + (if (msg.editedAt != null) " · edited" else "") + (if (!isGroup && mine && peerReadAt != null && peerReadAt!! >= msg.createdAt) " · Seen" else ""),
                                     color = Color(0xFFB5C0D2), fontSize = 9.sp)
-                                if (mine && msg.deletedAt == null) {
-                                    Spacer(Modifier.width(6.dp))
-                                    TextButton(onClick = { editTarget = msg; editText = msg.body }, contentPadding = PaddingValues(0.dp)) {
-                                        Text("Edit", color = Mint, fontSize = 10.sp)
-                                    }
-                                    TextButton(onClick = {
-                                        Thread {
-                                            val result = runCatching { SupabaseChat.delete(session, msg.id) }
-                                            Handler(Looper.getMainLooper()).post {
-                                                result.onSuccess { refresh() }.onFailure { error = it.message }
-                                            }
-                                        }.start()
-                                    }, contentPadding = PaddingValues(0.dp)) { Text("Delete", color = Color(0xFFFFA0A0), fontSize = 10.sp) }
-                                }
                             }
                             if (msg.deletedAt == null) {
                                 if (msg.reactions.isNotEmpty()) {
@@ -1673,40 +1659,6 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                         }
                                     }
                                 }
-                                Row(Modifier.fillMaxWidth().padding(top = 1.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.Start,
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    listOf("👍", "❤️", "😂", "😮", "😢", "🔥").forEach { emoji ->
-                                        TextButton(onClick = {
-                                            Thread {
-                                                val result = runCatching { SupabaseChat.toggleReaction(session, conversationId, msg.id, emoji) }
-                                                Handler(Looper.getMainLooper()).post { result.onSuccess { refresh() }.onFailure { error = it.message } }
-                                            }.start()
-                                        }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-                                            Text(emoji, fontSize = 13.sp)
-                                        }
-                                    }
-                                    TextButton(onClick = {
-                                        Thread {
-                                            val result = runCatching { SupabaseChat.togglePin(session, conversationId, msg.id) }
-                                            Handler(Looper.getMainLooper()).post { result.onSuccess { refresh() }.onFailure { error = it.message } }
-                                        }.start()
-                                    }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-                                        Text(if (msg.pinned) "Unpin" else "Pin", color = Mint, fontSize = 10.sp)
-                                    }
-                                    if (msg.messageType == "text") TextButton(onClick = {
-                                        forwardingMessage = msg; forwardingError = null; forwardingBusy = true
-                                        Thread {
-                                            val result = runCatching { SupabaseChat.forwardTargets(session) }
-                                            Handler(Looper.getMainLooper()).post {
-                                                forwardingBusy = false
-                                                result.onSuccess { forwardTargets = it.filter { target -> target.id != conversationId } }.onFailure { forwardingError = it.message }
-                                            }
-                                        }.start()
-                                    }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-                                        Text("Forward", color = Color(0xFFB8C9FF), fontSize = 10.sp)
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -1826,6 +1778,78 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         }
         Text("Voice notes up to 2 min · Photos and files up to 15 MB",
             Modifier.fillMaxWidth().padding(top = 5.dp), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center)
+    }
+    if (selectedMessage != null) {
+        val target = selectedMessage!!
+        AlertDialog(
+            onDismissRequest = { selectedMessage = null },
+            title = { Text("Message actions", fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        listOf("👍", "❤️", "😂", "😮", "😢", "🔥").forEach { emoji ->
+                            TextButton(onClick = {
+                                selectedMessage = null
+                                Thread {
+                                    val result = runCatching { SupabaseChat.toggleReaction(session, conversationId, target.id, emoji) }
+                                    Handler(Looper.getMainLooper()).post { result.onSuccess { refresh() }.onFailure { error = it.message } }
+                                }.start()
+                            }, contentPadding = PaddingValues(0.dp)) { Text(emoji, fontSize = 20.sp) }
+                        }
+                    }
+                    TextButton(onClick = { replyTarget = target; selectedMessage = null }, modifier = Modifier.fillMaxWidth()) {
+                        Text("↩  Reply", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start, color = Color.White)
+                    }
+                    if (target.messageType == "text" && target.deletedAt == null) TextButton(onClick = {
+                        selectedMessage = null
+                        forwardingMessage = target; forwardingError = null; forwardingBusy = true
+                        Thread {
+                            val result = runCatching { SupabaseChat.forwardTargets(session) }
+                            Handler(Looper.getMainLooper()).post {
+                                forwardingBusy = false
+                                result.onSuccess { forwardTargets = it.filter { item -> item.id != conversationId } }
+                                    .onFailure { forwardingError = it.message }
+                            }
+                        }.start()
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("↗  Forward", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start, color = Color.White)
+                    }
+                    TextButton(onClick = {
+                        selectedMessage = null
+                        Thread {
+                            val result = runCatching { SupabaseChat.togglePin(session, conversationId, target.id) }
+                            Handler(Looper.getMainLooper()).post { result.onSuccess { refresh() }.onFailure { error = it.message } }
+                        }.start()
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (target.pinned) "📌  Unpin message" else "📌  Pin message",
+                            modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start, color = Color.White)
+                    }
+                    TextButton(onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Own Connect message", target.body))
+                        selectedMessage = null
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Copy text", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start, color = Color.White)
+                    }
+                    if (target.senderId == session.userId && target.deletedAt == null) {
+                        TextButton(onClick = { editTarget = target; editText = target.body; selectedMessage = null },
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text("Edit message", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start, color = Mint)
+                        }
+                        TextButton(onClick = {
+                            selectedMessage = null
+                            Thread {
+                                val result = runCatching { SupabaseChat.delete(session, target.id) }
+                                Handler(Looper.getMainLooper()).post { result.onSuccess { refresh() }.onFailure { error = it.message } }
+                            }.start()
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Delete message", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start, color = Color(0xFFFF9999))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { selectedMessage = null }) { Text("Close") } }
+        )
     }
     if (forwardingMessage != null) {
         AlertDialog(

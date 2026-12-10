@@ -1623,6 +1623,8 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                     result.onSuccess { (call, engine) ->
                         activeCall = call
                         callEngine = engine
+                        audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+                        audioManager.isSpeakerphoneOn = true
                         callStatus = "calling"
                         lastSignalId = 0L
                         engine.createOffer(

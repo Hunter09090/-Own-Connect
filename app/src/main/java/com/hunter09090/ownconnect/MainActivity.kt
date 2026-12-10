@@ -726,7 +726,7 @@ private fun OwnConnectScreen(context: Context) {
 
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val pagePadding = if (screenWidthDp >= 600) 32.dp else 18.dp
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF18264A), Color(0xFF0D1426), AppBg))).imePadding().padding(horizontal = pagePadding, vertical = 16.dp)) {
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF18264A), Color(0xFF0D1426), AppBg))).imePadding().padding(horizontal = pagePadding, vertical = if (session != null) 0.dp else 16.dp)) {
         when {
             restoring -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 CircularProgressIndicator(color = Mint); Spacer(Modifier.height(12.dp))
@@ -793,7 +793,7 @@ private fun OwnConnectScreen(context: Context) {
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Text("PRIVATE BY INVITATION  •  VERSION 1.9.0", color = Color(0xFF8190AA), fontSize = 9.sp, letterSpacing = 1.15.sp)
+                Text("PRIVATE BY INVITATION  •  VERSION 1.9.1", color = Color(0xFF8190AA), fontSize = 9.sp, letterSpacing = 1.15.sp)
             }
         }
     }
@@ -925,7 +925,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         if(tab=="inbox") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Messages", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.55).sp)
+                    Text("Messages", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.55).sp)
                     Text("${inbox.size} conversations  •  ${inbox.count { it.unread }} unread", color = MutedText, fontSize = 11.sp)
                 }
                 TextButton(onClick = { loadInbox() }) { Text("Refresh", color = Mint, fontSize = 12.sp) }
@@ -1570,49 +1570,67 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                 PrivateImagePreview(session, msg.attachmentPath) { openAttachment(msg.attachmentPath) }
                                 Text(msg.body, color = Color(0xFFDCE6F5), fontSize = 10.sp)
                             } else if (msg.messageType == "voice" && msg.attachmentPath != null && msg.deletedAt == null) {
-                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Button(onClick = { playVoice(msg) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = AppBg)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                        Box(
+                                            Modifier.size(34.dp).background(Mint, CircleShape).clickable { playVoice(msg) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             Icon(
                                                 imageVector = if (playingMessageId == msg.id && !voicePaused) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                                 contentDescription = if (playingMessageId == msg.id && !voicePaused) "Pause voice" else "Play voice",
-                                                modifier = Modifier.size(22.dp)
+                                                tint = AppBg,
+                                                modifier = Modifier.size(19.dp)
                                             )
                                         }
-                                        Spacer(Modifier.width(8.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text("Voice message", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                            Text(msg.body.substringAfter("·").trim().ifBlank { "Audio" }, color = Color(0xFFB5C0D2), fontSize = 10.sp)
+                                        Row(
+                                            Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            val heights = listOf(6,10,13,8,15,9,12,6,14,10,7,13,9,15,8,11)
+                                            repeat(16) { index ->
+                                                val progress = if (playingMessageId == msg.id && playbackDurationMs > 0)
+                                                    (playbackPositionMs.toFloat() / playbackDurationMs).coerceIn(0f, 1f) else 0f
+                                                Box(
+                                                    Modifier.width(2.dp).height(heights[index].dp).background(
+                                                        if (index < progress * 16f) Mint else Color(0xFF70819C),
+                                                        CircleShape
+                                                    )
+                                                )
+                                            }
                                         }
-                                        TextButton(enabled = playingMessageId == msg.id, onClick = {
-                                            val next = when (playbackSpeed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
-                                            playbackSpeed = next
-                                            if (Build.VERSION.SDK_INT >= 23) voicePlayer?.let { player -> runCatching { player.playbackParams = player.playbackParams.setSpeed(next) } }
-                                        }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-                                            Text(if (playingMessageId == msg.id) "\${playbackSpeed}x" else "1x", color = Mint, fontSize = 11.sp)
-                                        }
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        repeat(24) { index ->
-                                            val heights = listOf(7,12,17,10,21,14,8,18,12,23,15,9,19,13,22,10,16,7,20,12,17,9,14,19)
-                                            Box(Modifier.width(3.dp).height(heights[index].dp).background(
-                                                if (playingMessageId == msg.id && playbackDurationMs > 0 && index < (playbackPositionMs.toFloat()/playbackDurationMs).coerceIn(0f,1f)*24f) Mint else Color(0xFF70819C),
-                                                CircleShape))
+                                        Text(
+                                            if (playingMessageId == msg.id && playbackDurationMs > 0)
+                                                formatDuration(playbackDurationMs)
+                                            else msg.body.substringAfter("·").trim().ifBlank { "Audio" },
+                                            color = Color(0xFFB5C0D2), fontSize = 9.sp, maxLines = 1
+                                        )
+                                        TextButton(
+                                            enabled = playingMessageId == msg.id,
+                                            onClick = {
+                                                val next = when (playbackSpeed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
+                                                playbackSpeed = next
+                                                if (Build.VERSION.SDK_INT >= 23) voicePlayer?.let { player ->
+                                                    runCatching { player.playbackParams = player.playbackParams.setSpeed(next) }
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)
+                                        ) {
+                                            Text(if (playingMessageId == msg.id) "${playbackSpeed}x" else "1x",
+                                                color = Mint, fontSize = 10.sp)
                                         }
                                     }
                                     if (playingMessageId == msg.id && playbackDurationMs > 0) {
                                         Slider(
-                                            value = (playbackPositionMs.toFloat()/playbackDurationMs).coerceIn(0f,1f),
+                                            value = (playbackPositionMs.toFloat() / playbackDurationMs).coerceIn(0f, 1f),
                                             onValueChange = { fraction ->
                                                 playbackPositionMs = (fraction * playbackDurationMs).toInt()
                                                 runCatching { voicePlayer?.seekTo(playbackPositionMs) }
                                             },
-                                            modifier = Modifier.widthIn(max = 220.dp),
+                                            modifier = Modifier.fillMaxWidth().height(22.dp),
                                             colors = SliderDefaults.colors(thumbColor = Mint, activeTrackColor = Mint)
                                         )
-                                        Text("\${formatDuration(playbackPositionMs)} / \${formatDuration(playbackDurationMs)}",
-                                            color = Color(0xFFB5C0D2), fontSize = 9.sp)
                                     }
                                 }
                             } else {

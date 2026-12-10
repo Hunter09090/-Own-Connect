@@ -1331,6 +1331,10 @@ private fun OwnConnectSettingsDialog(session: AuthSession, onClose: () -> Unit) 
     var sounds by remember { mutableStateOf(prefs.getBoolean("notification_sound", true)) }
     var vibration by remember { mutableStateOf(prefs.getBoolean("notification_vibration", true)) }
     var onlineStatus by remember { mutableStateOf(prefs.getBoolean("show_online_status", true)) }
+    var meteredDomain by remember { mutableStateOf(prefs.getString("metered_domain", "").orEmpty()) }
+    var meteredTurnKey by remember { mutableStateOf(prefs.getString("metered_turn_api_key", "").orEmpty()) }
+    var showTurnKey by remember { mutableStateOf(false) }
+    var turnSettingsMessage by remember { mutableStateOf<String?>(null) }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize().padding(10.dp), shape = RoundedCornerShape(28.dp), color = Color(0xFF0E1728)) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1364,11 +1368,47 @@ private fun OwnConnectSettingsDialog(session: AuthSession, onClose: () -> Unit) 
                     }.start()
                 }
                 HorizontalDivider(color = Color(0xFF293650))
+                Text("CALL CONNECTIVITY", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+                Text("Optional TURN relay improves calls across mobile networks and restrictive Wi-Fi. Create a free Metered TURN account and paste the app domain and TURN API key below. Without these values, calls use STUN and may not connect on every network.",
+                    color = MutedText, fontSize = 11.sp, lineHeight = 16.sp)
+                OutlinedTextField(
+                    value = meteredDomain,
+                    onValueChange = { meteredDomain = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Metered app domain") },
+                    placeholder = { Text("yourappname.metered.live") },
+                    textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 12.sp)
+                )
+                OutlinedTextField(
+                    value = meteredTurnKey,
+                    onValueChange = { meteredTurnKey = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("TURN API key") },
+                    visualTransformation = if (showTurnKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = { TextButton(onClick = { showTurnKey = !showTurnKey }) { Text(if (showTurnKey) "HIDE" else "SHOW") } },
+                    textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 12.sp)
+                )
+                Button(
+                    onClick = {
+                        prefs.edit()
+                            .putString("metered_domain", meteredDomain.trim())
+                            .putString("metered_turn_api_key", meteredTurnKey.trim())
+                            .apply()
+                        turnSettingsMessage = if (meteredDomain.isNotBlank() && meteredTurnKey.isNotBlank())
+                            "TURN settings saved. They will apply to your next call."
+                        else "Saved. STUN-only mode will be used until TURN credentials are added."
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Save call connectivity") }
+                if (turnSettingsMessage != null) Text(turnSettingsMessage!!, color = Mint, fontSize = 11.sp)
+                HorizontalDivider(color = Color(0xFF293650))
                 Text("APP", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                 SettingsInfoRow("Appearance", "Dark premium theme")
-                SettingsInfoRow("Version", "1.10.0 · Own Connect")
+                SettingsInfoRow("Version", "1.11.0 · Own Connect")
                 SettingsInfoRow("Security", "Encrypted session storage")
-                Text("Voice and video calling is under development; call controls will be enabled after the media connection is ready.",
+                Text("One-to-one audio and video calling is available in direct chats. Background incoming-call alerts need the Firebase push setup to be deployed.",
                     color = MutedText, fontSize = 11.sp, lineHeight = 16.sp)
             }
         }

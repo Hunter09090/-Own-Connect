@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -26,9 +27,15 @@ internal object OwnCallForeground {
 }
 
 class OwnConnectCallForegroundService : Service() {
+    private var wakeLock: PowerManager.WakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (wakeLock?.isHeld != true) {
+            val powerManager = getSystemService(PowerManager::class.java)
+            wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OwnConnect:ActiveCall").apply { acquire() }
+        }
         val callType = intent?.getStringExtra("call_type").orEmpty()
         val channelId = "own_connect_active_call"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -74,5 +81,11 @@ class OwnConnectCallForegroundService : Service() {
             startForeground(9001, notification)
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        wakeLock = null
+        super.onDestroy()
     }
 }

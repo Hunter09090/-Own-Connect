@@ -1,0 +1,227 @@
+package com.hunter09090.ownconnect
+
+import android.content.Context
+import org.webrtc.AudioSource
+import org.webrtc.AudioTrack
+import org.webrtc.Camera2Enumerator
+import org.webrtc.CameraVideoCapturer
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoCapturer
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
+
+/**
+ * Own Connect one-to-one WebRTC media engine.
+ * Signaling is intentionally handled by Supabase; media stays peer-to-peer.
+ */
+internal class OwnCallEngine(
+    private val context: Context,
+    private val videoEnabled: Boolean,
+    private val onIce: (IceCandidate) -> Unit,
+    private val onRemoteVideo: (VideoTrack) -> Unit,
+    private val onConnectionState: (String) -> Unit
+) {
+    private val eglBase: EglBase = EglBase.create()
+    private var factory: PeerConnectionFactory? = null
+    private var peer: PeerConnection? = null
+    private var audioSource: AudioSource? = null
+    private var audioTrack: AudioTrack? = null
+    private var videoSource: VideoSource? = null
+    private var videoTrack: VideoTrack? = null
+    private var capturer: VideoCapturer? = null
+    private var textureHelper: SurfaceTextureHelper? = null
+    private var remoteTrack: VideoTrack? = null
+    private var released = false
+
+    val eglContext get() = eglBase.eglBaseContext
+    val remoteVideo: VideoTrack? get() = remoteTrack
+
+    fun start() {
+        check(!released) { "Call engine already released" }
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
+                .createInitializationOptions()
+        )
+        val encoder = DefaultVideoEncoderFactory(eglContext, true, true)
+        val decoder = DefaultVideoDecoderFactory(eglContext)
+        factory = PeerConnectionFactory.builder()
+            .setVideoEncoderFactory(encoder)
+            .setVideoDecoderFactory(decoder)
+            .createPeerConnectionFactory()
+
+        val iceServers = listOf(
+            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+            // Public test relay. Replace with private TURN credentials for production deployment.
+            PeerConnection.IceServer.builder("turn:openrelay.metered.ca:80")
+                .setUsername("openrelayproject")
+                .setPassword("openrelayproject")
+                .createIceServer(),
+            PeerConnection.IceServer.builder("turn:openrelay.metered.ca:443?transport=tcp")
+                .setUsername("openrelayproject")
+                .setPassword("openrelayproject")
+                .createIceServer()
+        )
+        val config = PeerConnection.RTCConfiguration(iceServers).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+        }
+        peer = factory?.createPeerConnection(config, observer)
+            ?: throw IllegalStateException("WebRTC peer connection তৈরি করা যায়নি।")
+
+        audioSource = factory?.createAudioSource(MediaConstraints())
+        audioTrack = factory?.createAudioTrack("own-connect-audio", audioSource)
+        audioTrack?.setEnabled(true)
+        audioTrack?.let { peer?.addTrack(it, listOf("own-connect-stream")) }
+
+        if (videoEnabled) startCamera()
+    }
+
+    private fun startCamera() {
+        val f = factory ?: return
+        val enumerator = Camera2Enumerator(context)
+        val cameraName = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
+            ?: enumerator.deviceNames.firstOrNull()
+            ?: throw IllegalStateException("ক্যামেরা পাওয়া যায়নি।")
+        capturer = enumerator.createCapturer(cameraName, null)
+            ?: throw IllegalStateException("ক্যামেরা চালু করা যায়নি।")
+        videoSource = f.createVideoSource(false)
+        textureHelper = SurfaceTextureHelper.create("OwnConnectCamera", eglContext)
+        capturer?.initialize(textureHelper, context, videoSource?.capturerObserver)
+        capturer?.startCapture(640, 480, 24)
+        videoTrack = f.createVideoTrack("own-connect-video", videoSource)
+        videoTrack?.setEnabled(true)
+        videoTrack?.let { peer?.addTrack(it, listOf("own-connect-stream")) }
+    }
+
+    fun createOffer(onReady: (String) -> Unit, onError: (String) -> Unit) {
+        val p = peer ?: return onError("কল সংযোগ প্রস্তুত নয়।")
+        p.createOffer(object : SdpObserver {
+            override fun onCreateSuccess(description: SessionDescription) {
+                p.setLocalDescription(object : SdpObserver {
+                    override fun onSetSuccess() { onReady(description.description) }
+                    override fun onSetFailure(error: String) { onError(error) }
+                    override fun onCreateSuccess(value: SessionDescription?) {}
+                    override fun onCreateFailure(error: String) { onError(error) }
+                }, description)
+            }
+            override fun onSetSuccess() {}
+            override fun onCreateFailure(error: String) { onError(error) }
+            override fun onSetFailure(error: String) { onError(error) }
+        }, MediaConstraints())
+    }
+
+    fun acceptOffer(offer: String, onReady: (String) -> Unit, onError: (String) -> Unit) {
+        val p = peer ?: return onError("কল সংযোগ প্রস্তুত নয়।")
+        val remote = SessionDescription(SessionDescription.Type.OFFER, offer)
+        p.setRemoteDescription(object : SdpObserver {
+            override fun onSetSuccess() {
+                p.createAnswer(object : SdpObserver {
+                    override fun onCreateSuccess(description: SessionDescription) {
+                        p.setLocalDescription(object : SdpObserver {
+                            override fun onSetSuccess() { onReady(description.description) }
+                            override fun onSetFailure(error: String) { onError(error) }
+                            override fun onCreateSuccess(value: SessionDescription?) {}
+                            override fun onCreateFailure(error: String) { onError(error) }
+                        }, description)
+                    }
+                    override fun onSetSuccess() {}
+                    override fun onCreateFailure(error: String) { onError(error) }
+                    override fun onSetFailure(error: String) { onError(error) }
+                }, MediaConstraints())
+            }
+            override fun onSetFailure(error: String) { onError(error) }
+            override fun onCreateSuccess(value: SessionDescription?) {}
+            override fun onCreateFailure(error: String) { onError(error) }
+        }, remote)
+    }
+
+    fun setAnswer(answer: String, onError: (String) -> Unit = {}) {
+        val p = peer ?: return onError("কল সংযোগ প্রস্তুত নয়।")
+        p.setRemoteDescription(object : SdpObserver {
+            override fun onSetSuccess() {}
+            override fun onSetFailure(error: String) { onError(error) }
+            override fun onCreateSuccess(value: SessionDescription?) {}
+            override fun onCreateFailure(error: String) { onError(error) }
+        }, SessionDescription(SessionDescription.Type.ANSWER, answer))
+    }
+
+    fun addRemoteIce(candidate: IceCandidate) {
+        peer?.addIceCandidate(candidate)
+    }
+
+    fun setMicrophoneEnabled(enabled: Boolean) { audioTrack?.setEnabled(enabled) }
+    fun setCameraEnabled(enabled: Boolean) { videoTrack?.setEnabled(enabled) }
+    fun switchCamera() { (capturer as? CameraVideoCapturer)?.switchCamera(null) }
+
+    fun attachRemoteRenderer(renderer: SurfaceViewRenderer) {
+        renderer.init(eglContext, null)
+        renderer.setEnableHardwareScaler(true)
+        renderer.setMirror(false)
+        remoteTrack?.addSink(renderer)
+    }
+
+    fun detachRemoteRenderer(renderer: SurfaceViewRenderer) {
+        runCatching { remoteTrack?.removeSink(renderer) }
+        runCatching { renderer.release() }
+    }
+
+    private val observer = object : PeerConnection.Observer {
+        override fun onSignalingChange(state: PeerConnection.SignalingState) {}
+        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+            onConnectionState(when (state) {
+                PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED -> "connected"
+                PeerConnection.IceConnectionState.DISCONNECTED -> "disconnected"
+                PeerConnection.IceConnectionState.FAILED -> "failed"
+                PeerConnection.IceConnectionState.CLOSED -> "ended"
+                else -> "connecting"
+            })
+        }
+        override fun onIceConnectionReceivingChange(receiving: Boolean) {}
+        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
+        override fun onIceCandidate(candidate: IceCandidate) { onIce(candidate) }
+        override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) {}
+        override fun onAddStream(stream: org.webrtc.MediaStream) {
+            stream.videoTracks.firstOrNull()?.let { remoteTrack = it; onRemoteVideo(it) }
+        }
+        override fun onRemoveStream(stream: org.webrtc.MediaStream) {}
+        override fun onDataChannel(channel: org.webrtc.DataChannel) {}
+        override fun onRenegotiationNeeded() {}
+        override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<out org.webrtc.MediaStream>) {
+            (receiver.track() as? VideoTrack)?.let { remoteTrack = it; onRemoteVideo(it) }
+        }
+        override fun onTrack(transceiver: org.webrtc.RtpTransceiver) {
+            (transceiver.receiver.track() as? VideoTrack)?.let { remoteTrack = it; onRemoteVideo(it) }
+        }
+        override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
+            if (state == PeerConnection.PeerConnectionState.FAILED) onConnectionState("failed")
+            if (state == PeerConnection.PeerConnectionState.CONNECTED) onConnectionState("connected")
+            if (state == PeerConnection.PeerConnectionState.DISCONNECTED) onConnectionState("disconnected")
+        }
+    }
+
+    fun release() {
+        if (released) return
+        released = true
+        runCatching { capturer?.stopCapture() }
+        runCatching { capturer?.dispose() }
+        runCatching { textureHelper?.dispose() }
+        runCatching { videoTrack?.dispose() }
+        runCatching { videoSource?.dispose() }
+        runCatching { audioTrack?.dispose() }
+        runCatching { audioSource?.dispose() }
+        runCatching { peer?.close() }
+        runCatching { peer?.dispose() }
+        runCatching { factory?.dispose() }
+        runCatching { eglBase.release() }
+    }
+}

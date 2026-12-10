@@ -71,6 +71,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.google.firebase.messaging.FirebaseMessaging
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -263,6 +264,16 @@ private object SupabaseAuth {
         return AuthSession(access, refresh,
             System.currentTimeMillis() + body.optLong("expires_in", 3600L) * 1000L, email, userId)
     }
+}
+
+private fun registerFcmToken(session: AuthSession, token: String) {
+    val payload = JSONObject().put("fcm_token", token).put("user_id", session.userId)
+        .put("platform", "android").put("updated_at", java.time.Instant.now().toString())
+    val response = SupabaseHttp.request(
+        "POST", "/rest/v1/user_push_tokens?on_conflict=fcm_token",
+        payload, session.accessToken, "resolution=merge-duplicates,return=minimal"
+    )
+    if (response.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(response.second))
 }
 
 private object SupabaseChat {
@@ -878,6 +889,9 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     }
     LaunchedEffect(session.userId) {
         loadMembers(); loadInbox(); loadGroups(); loadProfile()
+        FirebaseMessaging.getInstance().token.addOnSuccessListener { fcmToken ->
+            Thread { runCatching { registerFcmToken(session, fcmToken) } }.start()
+        }
         while (true) {
             if (context.getSharedPreferences("own_connect_settings", Context.MODE_PRIVATE).getBoolean("show_online_status", true)) {
                 Thread { runCatching { SupabaseChat.touchPresence(session) } }.start()

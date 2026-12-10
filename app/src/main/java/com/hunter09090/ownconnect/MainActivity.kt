@@ -54,6 +54,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
@@ -819,6 +821,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     var selectedGroupMembers by remember { mutableStateOf<Set<String>>(emptySet()) }
     var groupBusy by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var profileName by remember { mutableStateOf("") }
     var profileBio by remember { mutableStateOf("") }
     var profileAvatarPath by remember { mutableStateOf<String?>(null) }
@@ -902,6 +905,9 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
             }
             AvatarView(session, profileAvatarPath, profileName.ifBlank { "U" }, 38.dp, Modifier.clickable { showProfile=true; profileError=null; loadProfile() })
             Spacer(Modifier.width(7.dp))
+            TextButton(onClick = { showSettings = true }, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 4.dp)) {
+                Text("⚙", color = Color(0xFFB8C5DC), fontSize = 19.sp)
+            }
             TextButton(onClick = onSignOut, contentPadding = PaddingValues(horizontal = 7.dp, vertical = 4.dp)) {
                 Text("Exit", color = Color(0xFFFFA0A5), fontSize = 11.sp)
             }
@@ -1104,43 +1110,80 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         )
     }
     if (showProfile) {
-        AlertDialog(
+        Dialog(
             onDismissRequest = { if (!profileSaving) showProfile = false },
-            title = { Text("Edit your profile") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AvatarView(session, profileAvatarPath, profileName.ifBlank { "U" }, 64.dp)
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                Modifier.fillMaxSize().padding(10.dp),
+                shape = RoundedCornerShape(28.dp),
+                color = Color(0xFF0E1728)
+            ) {
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Your profile", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { if (!profileSaving) showProfile = false }) { Text("Close", color = Mint) }
+                    }
+                    Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF26375A), Color(0xFF142D40))), RoundedCornerShape(22.dp)).padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AvatarView(session, profileAvatarPath, profileName.ifBlank { "U" }, 88.dp)
+                        Text(profileName.ifBlank { "Own Connect member" }, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        Text(session.email, color = Color(0xFFB8C5DC), fontSize = 11.sp)
+                        Text("PRIVATE MEMBER", color = Mint, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    }
+                    Text("PROFILE DETAILS", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Profile photo", color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Text("JPG / PNG / WEBP · max 5 MB", color = Color.LightGray, fontSize = 10.sp)
-                            TextButton(enabled = !profileAvatarBusy && !profileSaving, onClick = { avatarPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }) {
-                                if (profileAvatarBusy) CircularProgressIndicator(Modifier.size(14.dp), color = Mint) else Text("Change photo", color = Mint)
-                            }
+                            Text("JPG / PNG / WEBP · max 5 MB", color = MutedText, fontSize = 10.sp)
+                        }
+                        TextButton(enabled = !profileAvatarBusy && !profileSaving, onClick = { avatarPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }) {
+                            if (profileAvatarBusy) CircularProgressIndicator(Modifier.size(14.dp), color = Mint) else Text("Change", color = Mint)
                         }
                     }
                     OutlinedTextField(profileName, { profileName = it }, Modifier.fillMaxWidth(),
-                        label = { Text("Display name") }, singleLine = true, enabled = !profileSaving)
+                        label = { Text("Display name") }, singleLine = true, enabled = !profileSaving,
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Mint, unfocusedBorderColor = Color(0xFF34435C)))
                     OutlinedTextField(profileBio, { profileBio = it }, Modifier.fillMaxWidth(),
-                        label = { Text("About you") }, minLines = 3, maxLines = 4, enabled = !profileSaving)
+                        label = { Text("About you") }, minLines = 3, maxLines = 4, enabled = !profileSaving,
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Mint, unfocusedBorderColor = Color(0xFF34435C)))
                     if (profileError != null) Text(profileError!!, color = Color(0xFFFF9999), fontSize = 12.sp)
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !profileSaving && profileName.trim().isNotEmpty(), onClick = {
-                    profileSaving = true; profileError = null
-                    Thread {
-                        val result = runCatching { SupabaseChat.updateProfile(session, profileName, profileBio) }
-                        Handler(Looper.getMainLooper()).post {
-                            profileSaving = false
-                            result.onSuccess { showProfile = false; loadMembers() }
-                                .onFailure { profileError = it.message ?: "Profile update failed" }
+                    Button(
+                        onClick = {
+                            profileSaving = true; profileError = null
+                            Thread {
+                                val result = runCatching { SupabaseChat.updateProfile(session, profileName, profileBio) }
+                                Handler(Looper.getMainLooper()).post {
+                                    profileSaving = false
+                                    result.onSuccess { showProfile = false; loadMembers(); loadInbox() }
+                                        .onFailure { profileError = it.message ?: "Profile update failed" }
+                                }
+                            }.start()
+                        },
+                        Modifier.fillMaxWidth().height(50.dp),
+                        enabled = !profileSaving && profileName.trim().isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Blue),
+                        shape = RoundedCornerShape(15.dp)
+                    ) {
+                        if (profileSaving) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                        else Text("Save profile", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text("Member ID", color = MutedText, fontSize = 10.sp)
+                    Row(Modifier.fillMaxWidth().background(Color(0xFF172238), RoundedCornerShape(12.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(session.userId, color = Color(0xFFB8C5DC), fontSize = 10.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                        TextButton(onClick = { android.content.ClipData.newPlainText("Member ID", session.userId).also { clip -> (context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(clip) } }) {
+                            Text("Copy", color = Mint, fontSize = 11.sp)
                         }
-                    }.start()
-                }) { if (profileSaving) CircularProgressIndicator(Modifier.size(16.dp)) else Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showProfile = false }, enabled = !profileSaving) { Text("Cancel") } }
-        )
+                    }
+                }
+            }
+        }
+    }
+    if (showSettings) {
+        OwnConnectSettingsDialog(session.email, onClose = { showSettings = false })
     }
 }
 

@@ -97,11 +97,14 @@ internal class OwnCallEngine(
             ?: throw IllegalStateException("ক্যামেরা পাওয়া যায়নি।")
         capturer = enumerator.createCapturer(cameraName, null)
             ?: throw IllegalStateException("ক্যামেরা চালু করা যায়নি।")
-        videoSource = f.createVideoSource(false)
-        textureHelper = SurfaceTextureHelper.create("OwnConnectCamera", eglContext)
-        capturer?.initialize(textureHelper, context, videoSource?.capturerObserver)
-        capturer?.startCapture(640, 480, 24)
-        videoTrack = f.createVideoTrack("own-connect-video", videoSource)
+        val source = f.createVideoSource(false)
+        videoSource = source
+        val helper = SurfaceTextureHelper.create("OwnConnectCamera", eglContext)
+        textureHelper = helper
+        val activeCapturer = capturer ?: throw IllegalStateException("ক্যামেরা চালু করা যায়নি।")
+        activeCapturer.initialize(helper, context, source.capturerObserver)
+        activeCapturer.startCapture(640, 480, 24)
+        videoTrack = f.createVideoTrack("own-connect-video", source)
         videoTrack?.setEnabled(true)
         videoTrack?.let { peer?.addTrack(it, listOf("own-connect-stream")) }
     }

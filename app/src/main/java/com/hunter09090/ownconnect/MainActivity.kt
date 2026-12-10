@@ -1223,7 +1223,11 @@ private fun OwnConnectSettingsDialog(session: AuthSession, onClose: () -> Unit) 
                 HorizontalDivider(color = Color(0xFF293650))
                 Text("PRIVACY", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                 SettingsSwitchRow("Show online status", "Allow members to see your recent activity", onlineStatus) {
-                    onlineStatus = it; prefs.edit().putBoolean("show_online_status", it).apply()\n                    if (!it) Thread {\n                        val older = java.time.Instant.now().minusSeconds(180).toString()\n                        SupabaseHttp.request("PATCH", "/rest/v1/profiles?id=eq.${session.userId}", JSONObject().put("last_seen_at", older), session.accessToken, "return=minimal")\n                    }.start()
+                    onlineStatus = it; prefs.edit().putBoolean("show_online_status", it).apply()
+                    if (!it) Thread {
+                        val older = java.time.Instant.now().minusSeconds(180).toString()
+                        SupabaseHttp.request("PATCH", "/rest/v1/profiles?id=eq.${session.userId}", JSONObject().put("last_seen_at", older), session.accessToken, "return=minimal")
+                    }.start()
                 }
                 HorizontalDivider(color = Color(0xFF293650))
                 Text("APP", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)

@@ -1185,12 +1185,12 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         }
     }
     if (showSettings) {
-        OwnConnectSettingsDialog(session.email, onClose = { showSettings = false })
+        OwnConnectSettingsDialog(session, onClose = { showSettings = false })
     }
 }
 
 @Composable
-private fun OwnConnectSettingsDialog(email: String, onClose: () -> Unit) {
+private fun OwnConnectSettingsDialog(session: AuthSession, onClose: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("own_connect_settings", Context.MODE_PRIVATE) }
     var notifications by remember { mutableStateOf(prefs.getBoolean("notifications_enabled", true)) }
@@ -1207,7 +1207,7 @@ private fun OwnConnectSettingsDialog(email: String, onClose: () -> Unit) {
                 Text("ACCOUNT", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                 Column(Modifier.fillMaxWidth().background(Color(0xFF172238), RoundedCornerShape(16.dp)).padding(14.dp)) {
                     Text("Signed in as", color = MutedText, fontSize = 10.sp)
-                    Text(email, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(session.email, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text("Private invitation-only account", color = MutedText, fontSize = 10.sp)
                 }
                 Text("NOTIFICATIONS", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
@@ -1223,7 +1223,7 @@ private fun OwnConnectSettingsDialog(email: String, onClose: () -> Unit) {
                 HorizontalDivider(color = Color(0xFF293650))
                 Text("PRIVACY", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                 SettingsSwitchRow("Show online status", "Allow members to see your recent activity", onlineStatus) {
-                    onlineStatus = it; prefs.edit().putBoolean("show_online_status", it).apply()
+                    onlineStatus = it; prefs.edit().putBoolean("show_online_status", it).apply()\n                    if (!it) Thread {\n                        val older = java.time.Instant.now().minusSeconds(180).toString()\n                        SupabaseHttp.request("PATCH", "/rest/v1/profiles?id=eq.${session.userId}", JSONObject().put("last_seen_at", older), session.accessToken, "return=minimal")\n                    }.start()
                 }
                 HorizontalDivider(color = Color(0xFF293650))
                 Text("APP", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
@@ -2076,19 +2076,38 @@ private fun PrivateImagePreview(session: AuthSession, path: String, onClick: () 
 }
 
 private fun showIncomingNotification(context: Context, item: InboxItem) {
+    val prefs = context.getSharedPreferences("own_connect_settings", Context.MODE_PRIVATE)
+    if (!prefs.getBoolean("notifications_enabled", true)) return
     if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
     if (ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+    val sound = prefs.getBoolean("notification_sound", true)
+    val vibration = prefs.getBoolean("notification_vibration", true)
+    val channelId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val id = "own_connect_messages_s${if (sound) 1 else 0}_v${if (vibration) 1 else 0}"
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager.getNotificationChannel(id) == null) {
+            val channel = NotificationChannel(id, "Own Connect messages", NotificationManager.IMPORTANCE_DEFAULT)
+            channel.setSound(if (sound) android.provider.Settings.System.DEFAULT_NOTIFICATION_URI else null, null)
+            channel.enableVibration(vibration)
+            if (vibration) channel.vibrationPattern = longArrayOf(0, 250, 120, 250)
+            manager.createNotificationChannel(channel)
+        }
+        id
+    } else "own_connect_messages"
     val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
     val pending = launch?.let { PendingIntent.getActivity(context, item.conversationId.hashCode(), it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE) }
-    val notification = NotificationCompat.Builder(context, "own_connect_messages")
+    val builder = NotificationCompat.Builder(context, channelId)
         .setSmallIcon(R.drawable.own_connect_logo)
         .setContentTitle(item.member.name)
         .setContentText(item.preview.take(120))
         .setAutoCancel(true)
         .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         .setContentIntent(pending)
-        .build()
-    NotificationManagerCompat.from(context).notify(item.conversationId.hashCode(), notification)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        builder.setSound(if (sound) android.provider.Settings.System.DEFAULT_NOTIFICATION_URI else null)
+            .setVibrate(if (vibration) longArrayOf(0, 250, 120, 250) else longArrayOf(0, 0))
+    }
+    NotificationManagerCompat.from(context).notify(item.conversationId.hashCode(), builder.build())
 }
 
 private fun formatPresence(raw: String?): String {

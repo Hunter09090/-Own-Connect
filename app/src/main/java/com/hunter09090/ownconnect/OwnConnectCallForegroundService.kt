@@ -64,6 +64,10 @@ class OwnConnectCallForegroundService : Service() {
             var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             if (callType == "video") type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             ServiceCompat.startForeground(this, 9001, notification, type)
+        } else if (Build.VERSION.SDK_INT >= 30) {
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            if (callType == "video") type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            ServiceCompat.startForeground(this, 9001, notification, type)
         } else if (Build.VERSION.SDK_INT >= 29 && callType == "video") {
             ServiceCompat.startForeground(this, 9001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
         } else {

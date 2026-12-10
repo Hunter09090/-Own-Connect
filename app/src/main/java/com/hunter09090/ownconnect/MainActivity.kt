@@ -1550,10 +1550,10 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
             TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 7.dp, vertical = 5.dp)) {
                 Text("‹", color = Mint, fontSize = 26.sp)
             }
-            AvatarView(session, member.avatarPath, member.name, 42.dp)
+            AvatarView(session, member.avatarPath, member.name, 34.dp)
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(member.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                Text(member.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (!isGroup && formatPresence(member.lastSeenAt) == "Online") Box(Modifier.size(6.dp).background(Mint, CircleShape))
                     Text(when { isGroup -> "Private group"; peerTyping -> "typing…"; else -> formatPresence(member.lastSeenAt) },
@@ -1566,23 +1566,21 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         if (loading && messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Mint) }
         } else {
-            LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(11.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
+            LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(bottom = 4.dp)) {
                 items(messages, key = { it.id }) { msg ->
                     val mine = msg.senderId == session.userId
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                         Column(
                             Modifier.widthIn(max = bubbleMaxWidth)
-                                .clickable(enabled = msg.deletedAt == null && msg.messageType != "voice") {
-                                    if (msg.attachmentPath != null) openAttachment(msg.attachmentPath) else replyTarget = msg
-                                }
+                                .combinedClickable(onClick = { if (msg.deletedAt == null && msg.messageType != "voice") { if (msg.attachmentPath != null) openAttachment(msg.attachmentPath) else replyTarget = msg } }, onLongClick = { if (msg.deletedAt == null) selectedMessage = msg })
                                 .background(if (mine) Brush.linearGradient(listOf(Color(0xFF625FC4), Color(0xFF286C83))) else Brush.linearGradient(listOf(Color(0xFF1B2941), Color(0xFF151F32))),
                                     RoundedCornerShape(
                                         topStart = 19.dp, topEnd = 19.dp,
                                         bottomStart = if (mine) 19.dp else 5.dp,
                                         bottomEnd = if (mine) 5.dp else 19.dp
                                     ))
-                                .padding(horizontal = 14.dp, vertical = 11.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             if (isGroup && !mine) Text(senderNames[msg.senderId] ?: "Member", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                             if (msg.replyTo != null) Text("↳ Reply to an earlier message", color = Mint, fontSize = 10.sp)
@@ -1637,7 +1635,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                 }
                             } else {
                                 Text(if (msg.deletedAt != null) "This message was deleted" else if (msg.attachmentPath != null) "📎 " + msg.body + "\nTap to open · Private link expires in 1 hour" else msg.body,
-                                    color = if (msg.deletedAt != null) Color(0xFFB5C0D2) else Color.White, fontSize = 14.sp)
+                                    color = if (msg.deletedAt != null) Color(0xFFB5C0D2) else Color.White, fontSize = 13.sp, lineHeight = 17.sp)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
                                 if (msg.pinned) Text("📌 Pinned  ", color = Mint, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)

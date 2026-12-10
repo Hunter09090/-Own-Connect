@@ -58,6 +58,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -72,6 +73,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.firebase.messaging.FirebaseMessaging
+import org.webrtc.IceCandidate
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoTrack
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -1485,6 +1489,226 @@ private fun GroupManagementDialog(
 @Composable
 private fun DirectChatScreen(session: AuthSession, member: Member, conversationId: String, isGroup: Boolean = false, onBack: () -> Unit) {
     val context = LocalContext.current
+    var activeCall by remember(conversationId) { mutableStateOf<OwnCallSession?>(null) }
+    var incomingCall by remember(conversationId) { mutableStateOf<OwnCallSession?>(null) }
+    var callEngine by remember(conversationId) { mutableStateOf<OwnCallEngine?>(null) }
+    var remoteVideoTrack by remember(conversationId) { mutableStateOf<VideoTrack?>(null) }
+    var callStatus by remember(conversationId) { mutableStateOf("connecting") }
+    var callBusy by remember(conversationId) { mutableStateOf(false) }
+    var pendingCallType by remember(conversationId) { mutableStateOf<String?>(null) }
+    var pendingIncomingCall by remember(conversationId) { mutableStateOf<OwnCallSession?>(null) }
+    var lastSignalId by remember(conversationId) { mutableLongStateOf(0L) }
+    var callSeconds by remember(conversationId) { mutableIntStateOf(0) }
+    var microphoneEnabled by remember(conversationId) { mutableStateOf(true) }
+    var cameraEnabled by remember(conversationId) { mutableStateOf(true) }
+    var speakerEnabled by remember(conversationId) { mutableStateOf(true) }
+    var callRenderer by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager }
+
+    fun createEngine(call: OwnCallSession): OwnCallEngine {
+        val engine = OwnCallEngine(
+            context = context,
+            videoEnabled = call.callType == "video",
+            onIce = { candidate ->
+                Thread {
+                    runCatching {
+                        SupabaseCalls.sendSignal(session, call.id, "ice_candidate",
+                            JSONObject().put("candidate", candidate.sdp)
+                                .put("sdp_mid", candidate.sdpMid)
+                                .put("sdp_mline_index", candidate.sdpMLineIndex))
+                    }
+                }.start()
+            },
+            onRemoteVideo = { track -> Handler(Looper.getMainLooper()).post { remoteVideoTrack = track } },
+            onConnectionState = { state ->
+                Handler(Looper.getMainLooper()).post {
+                    callStatus = state
+                    if (state == "failed") error = "কল সংযোগ ব্যর্থ হয়েছে। নেটওয়ার্ক বা TURN সংযোগ পরীক্ষা করুন।"
+                }
+            }
+        )
+        engine.start()
+        return engine
+    }
+
+    fun finishCall(sendHangup: Boolean = true) {
+        val call = activeCall
+        if (call != null) {
+            Thread {
+                if (sendHangup) runCatching { SupabaseCalls.sendSignal(session, call.id, "hangup") }
+                runCatching { SupabaseCalls.updateStatus(session, call.id, "ended") }
+            }.start()
+        }
+        callEngine?.release()
+        callEngine = null
+        remoteVideoTrack = null
+        activeCall = null
+        callStatus = "ended"
+        callSeconds = 0
+        microphoneEnabled = true
+        cameraEnabled = true
+        audioManager.isSpeakerphoneOn = false
+        audioManager.mode = android.media.AudioManager.MODE_NORMAL
+    }
+
+    var beginOutgoingCall: ((String) -> Unit)? = null
+    var beginAcceptCall: ((OwnCallSession) -> Unit)? = null
+    val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        val accepted = grants.values.all { it }
+        val incoming = pendingIncomingCall
+        val outgoing = pendingCallType
+        pendingIncomingCall = null
+        pendingCallType = null
+        if (!accepted) {
+            error = "কলের জন্য Microphone ও প্রয়োজনে Camera permission প্রয়োজন।"
+        } else if (incoming != null) beginAcceptCall?.invoke(incoming)
+        else if (outgoing != null) beginOutgoingCall?.invoke(outgoing)
+    }
+
+    fun requestCallPermissions(type: String, incoming: OwnCallSession? = null) {
+        val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (type == "video") needed.add(Manifest.permission.CAMERA)
+        val missing = needed.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) {
+            if (incoming != null) beginAcceptCall?.invoke(incoming) else beginOutgoingCall?.invoke(type)
+        } else {
+            pendingIncomingCall = incoming
+            pendingCallType = if (incoming == null) type else null
+            callPermissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    beginOutgoingCall = { type ->
+        if (!callBusy && activeCall == null && !isGroup) {
+            callBusy = true
+            error = null
+            Thread {
+                val result = runCatching {
+                    val call = SupabaseCalls.create(session, conversationId, member.id, type)
+                    val engine = createEngine(call)
+                    call to engine
+                }
+                Handler(Looper.getMainLooper()).post {
+                    callBusy = false
+                    result.onSuccess { (call, engine) ->
+                        activeCall = call
+                        callEngine = engine
+                        callStatus = "calling"
+                        lastSignalId = 0L
+                        engine.createOffer(
+                            onReady = { sdp ->
+                                Thread {
+                                    val sent = runCatching {
+                                        SupabaseCalls.sendSignal(session, call.id, "offer", JSONObject().put("sdp", sdp))
+                                        SupabaseCalls.sendIncomingPush(session, call.id)
+                                    }
+                                    Handler(Looper.getMainLooper()).post {
+                                        if (sent.isFailure) callStatus = "calling_no_push"
+                                    }
+                                }.start()
+                            },
+                            onError = { message -> Handler(Looper.getMainLooper()).post { error = "Offer তৈরি হয়নি: $message"; finishCall() } }
+                        )
+                    }.onFailure { error = it.message ?: "কল শুরু করা যায়নি।" }
+                }
+            }.start()
+        }
+    }
+
+    beginAcceptCall = { call ->
+        if (!callBusy && activeCall == null) {
+            callBusy = true
+            Thread {
+                val result = runCatching {
+                    SupabaseCalls.updateStatus(session, call.id, "accepted")
+                    call to createEngine(call)
+                }
+                Handler(Looper.getMainLooper()).post {
+                    callBusy = false
+                    result.onSuccess { (acceptedCall, engine) ->
+                        activeCall = acceptedCall.copy(status = "accepted")
+                        incomingCall = null
+                        callEngine = engine
+                        callStatus = "connecting"
+                        lastSignalId = 0L
+                        audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+                        audioManager.isSpeakerphoneOn = true
+                    }.onFailure { error = it.message ?: "কল গ্রহণ করা যায়নি।" }
+                }
+            }.start()
+        }
+    }
+
+    fun rejectIncoming(call: OwnCallSession) {
+        incomingCall = null
+        Thread {
+            runCatching { SupabaseCalls.updateStatus(session, call.id, "rejected") }
+            runCatching { SupabaseCalls.sendSignal(session, call.id, "hangup") }
+        }.start()
+    }
+
+    LaunchedEffect(conversationId, activeCall?.id) {
+        while (true) {
+            if (!isGroup) {
+                val current = activeCall
+                if (current == null) {
+                    val found = withContext(Dispatchers.IO) { runCatching { SupabaseCalls.incoming(session, conversationId) }.getOrNull() }
+                    if (found != null && incomingCall?.id != found.id) incomingCall = found
+                } else {
+                    val signals = withContext(Dispatchers.IO) {
+                        runCatching { SupabaseCalls.signals(session, current.id, lastSignalId) }.getOrDefault(emptyList())
+                    }
+                    for (signal in signals) {
+                        lastSignalId = maxOf(lastSignalId, signal.id)
+                        when (signal.type) {
+                            "offer" -> if (current.callerId != session.userId) {
+                                callEngine?.acceptOffer(signal.payload.optString("sdp"),
+                                    onReady = { answer ->
+                                        Thread { runCatching { SupabaseCalls.sendSignal(session, current.id, "answer", JSONObject().put("sdp", answer)) } }.start()
+                                    },
+                                    onError = { message -> Handler(Looper.getMainLooper()).post { error = "কল Answer ব্যর্থ: $message" } }
+                                )
+                            }
+                            "answer" -> if (current.callerId == session.userId) {
+                                callEngine?.setAnswer(signal.payload.optString("sdp")) { message ->
+                                    Handler(Looper.getMainLooper()).post { error = "কল Answer গ্রহণ হয়নি: $message" }
+                                }
+                            }
+                            "ice_candidate" -> {
+                                val candidate = IceCandidate(
+                                    signal.payload.optString("sdp_mid").takeIf { it != "null" },
+                                    signal.payload.optInt("sdp_mline_index"),
+                                    signal.payload.optString("candidate")
+                                )
+                                if (candidate.sdp.isNotBlank()) callEngine?.addRemoteIce(candidate)
+                            }
+                            "hangup", "busy" -> Handler(Looper.getMainLooper()).post { finishCall(sendHangup = false) }
+                        }
+                    }
+                }
+            }
+            delay(1000)
+        }
+    }
+
+    LaunchedEffect(activeCall?.id, callStatus) {
+        if (callStatus == "connected") {
+            callSeconds = 0
+            while (activeCall != null && callStatus == "connected") {
+                delay(1000)
+                callSeconds += 1
+            }
+        }
+    }
+
+    DisposableEffect(activeCall?.id) {
+        onDispose {
+            callRenderer?.let { renderer -> runCatching { callEngine?.detachRemoteRenderer(renderer) } }
+            callRenderer = null
+            if (activeCall != null) finishCall()
+        }
+    }
+
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val bubbleMaxWidth = (screenWidthDp * 0.78f).coerceIn(220f, 560f).dp
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }

@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "com.hunter09090.ownconnect"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 35
         versionCode = 25
         versionName = "1.10.0"
@@ -41,6 +41,7 @@ dependencies {
     androidTestImplementation(composeBom)
     implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-messaging")
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")

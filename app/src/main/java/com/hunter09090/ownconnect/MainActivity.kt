@@ -1621,6 +1621,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         }
         callEngine?.release()
         callEngine = null
+        OwnCallForeground.stop(context)
         remoteVideoTrack = null
         activeCall = null
         callStatus = "ended"
@@ -1675,6 +1676,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                         callEngine = engine
                         audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
                         audioManager.isSpeakerphoneOn = true
+                        runCatching { OwnCallForeground.start(context, call.callType) }
                         callStatus = "calling"
                         lastSignalId = 0L
                         engine.createOffer(
@@ -1715,6 +1717,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                         lastSignalId = 0L
                         audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
                         audioManager.isSpeakerphoneOn = true
+                        runCatching { OwnCallForeground.start(context, acceptedCall.callType) }
                     }.onFailure { callError = it.message ?: "কল গ্রহণ করা যায়নি।" }
                 }
             }.start()
@@ -1790,6 +1793,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                 }.start()
                 callEngine?.release()
                 callEngine = null
+                OwnCallForeground.stop(context)
                 activeCall = null
                 callStatus = "missed"
                 callError = "কেউ কলটি গ্রহণ করেননি।"

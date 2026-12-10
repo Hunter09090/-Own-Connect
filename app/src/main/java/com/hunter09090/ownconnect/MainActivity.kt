@@ -1524,6 +1524,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     var remoteVideoTrack by remember(conversationId) { mutableStateOf<VideoTrack?>(null) }
     var callStatus by remember(conversationId) { mutableStateOf("connecting") }
     var callBusy by remember(conversationId) { mutableStateOf(false) }
+    var callError by remember(conversationId) { mutableStateOf<String?>(null) }
     var pendingCallType by remember(conversationId) { mutableStateOf<String?>(null) }
     var pendingIncomingCall by remember(conversationId) { mutableStateOf<OwnCallSession?>(null) }
     var lastSignalId by remember(conversationId) { mutableLongStateOf(0L) }
@@ -1552,7 +1553,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
             onConnectionState = { state ->
                 Handler(Looper.getMainLooper()).post {
                     callStatus = state
-                    if (state == "failed") error = "কল সংযোগ ব্যর্থ হয়েছে। নেটওয়ার্ক বা TURN সংযোগ পরীক্ষা করুন।"
+                    if (state == "failed") callError = "কল সংযোগ ব্যর্থ হয়েছে। নেটওয়ার্ক বা TURN সংযোগ পরীক্ষা করুন।"
                 }
             }
         )
@@ -1589,7 +1590,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         pendingIncomingCall = null
         pendingCallType = null
         if (!accepted) {
-            error = "কলের জন্য Microphone ও প্রয়োজনে Camera permission প্রয়োজন।"
+            callError = "কলের জন্য Microphone ও প্রয়োজনে Camera permission প্রয়োজন।"
         } else if (incoming != null) beginAcceptCall?.invoke(incoming)
         else if (outgoing != null) beginOutgoingCall?.invoke(outgoing)
     }
@@ -1610,7 +1611,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     beginOutgoingCall = { type ->
         if (!callBusy && activeCall == null && !isGroup) {
             callBusy = true
-            error = null
+            callError = null
             Thread {
                 val result = runCatching {
                     val call = SupabaseCalls.create(session, conversationId, member.id, type)
@@ -1636,9 +1637,9 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                     }
                                 }.start()
                             },
-                            onError = { message -> Handler(Looper.getMainLooper()).post { error = "Offer তৈরি হয়নি: $message"; finishCall() } }
+                            onError = { message -> Handler(Looper.getMainLooper()).post { callError = "Offer তৈরি হয়নি: $message"; finishCall() } }
                         )
-                    }.onFailure { error = it.message ?: "কল শুরু করা যায়নি।" }
+                    }.onFailure { callError = it.message ?: "কল শুরু করা যায়নি।" }
                 }
             }.start()
         }
@@ -1662,7 +1663,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                         lastSignalId = 0L
                         audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
                         audioManager.isSpeakerphoneOn = true
-                    }.onFailure { error = it.message ?: "কল গ্রহণ করা যায়নি।" }
+                    }.onFailure { callError = it.message ?: "কল গ্রহণ করা যায়নি।" }
                 }
             }.start()
         }
@@ -1695,12 +1696,12 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                     onReady = { answer ->
                                         Thread { runCatching { SupabaseCalls.sendSignal(session, current.id, "answer", JSONObject().put("sdp", answer)) } }.start()
                                     },
-                                    onError = { message -> Handler(Looper.getMainLooper()).post { error = "কল Answer ব্যর্থ: $message" } }
+                                    onError = { message -> Handler(Looper.getMainLooper()).post { callError = "কল Answer ব্যর্থ: $message" } }
                                 )
                             }
                             "answer" -> if (current.callerId == session.userId) {
                                 callEngine?.setAnswer(signal.payload.optString("sdp")) { message ->
-                                    Handler(Looper.getMainLooper()).post { error = "কল Answer গ্রহণ হয়নি: $message" }
+                                    Handler(Looper.getMainLooper()).post { callError = "কল Answer গ্রহণ হয়নি: $message" }
                                 }
                             }
                             "ice_candidate" -> {
@@ -2292,6 +2293,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                     } else {
                         AvatarView(session, member.avatarPath, member.name, 76.dp)
                     }
+                    if (callError != null) Text(callError!!, color = Color(0xFFFF9999), fontSize = 11.sp)
                     Text(
                         when (callStatus) {
                             "calling" -> "Calling…"

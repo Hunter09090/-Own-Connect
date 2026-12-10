@@ -465,9 +465,8 @@ private object SupabaseChat {
                     .add(row.optString("user_id") + "|" + row.optString("emoji"))
             }
         }
-        val pinResponse = SupabaseHttp.request("GET",
-            "/rest/v1/pinned_messages?select=message_id&conversation_id=eq.$conversationId",
-            token = session.accessToken)
+        val pinResponse = SupabaseHttp.request("POST", "/rest/v1/rpc/get_pinned_message_ids",
+            JSONObject().put("p_conversation_id", conversationId), session.accessToken)
         val pinnedIds = mutableSetOf<String>()
         if (pinResponse.first in 200..299) {
             val pins = JSONArray(pinResponse.second)
@@ -499,38 +498,17 @@ private object SupabaseChat {
         }
     }
 
-    private fun pinExists(session: AuthSession, conversationId: String, messageId: String): Boolean {
-        val query = "/rest/v1/pinned_messages?select=message_id&conversation_id=eq.$conversationId&message_id=eq.$messageId&limit=1"
-        val response = SupabaseHttp.request("GET", query, token = session.accessToken)
-        if (response.first !in 200..299) {
-            val detail = SupabaseHttp.error(response.second)
-            throw IllegalStateException("Pin status যাচাই করা যায়নি (HTTP ${response.first}): $detail")
-        }
-        return JSONArray(response.second).length() > 0
-    }
-
     fun togglePin(session: AuthSession, conversationId: String, messageId: String) {
-        if (pinExists(session, conversationId, messageId)) {
-            val query = "/rest/v1/pinned_messages?conversation_id=eq.$conversationId&message_id=eq.$messageId"
-            val removed = SupabaseHttp.request("DELETE", query, token = session.accessToken, prefer = "return=representation")
-            if (removed.first !in 200..299) {
-                val detail = SupabaseHttp.error(removed.second)
-                throw IllegalStateException("Unpin ব্যর্থ (HTTP ${removed.first}): $detail")
-            }
-            if (pinExists(session, conversationId, messageId))
-                throw IllegalStateException("Unpin request সফল হলেও Pin রেকর্ডটি সরেনি।")
-        } else {
-            val payload = JSONObject().put("conversation_id", conversationId)
-                .put("message_id", messageId).put("pinned_by", session.userId)
-            val added = SupabaseHttp.request("POST",
-                "/rest/v1/pinned_messages?on_conflict=conversation_id,message_id",
-                payload, session.accessToken, "resolution=merge-duplicates,return=minimal")
-            if (added.first !in 200..299) {
-                val detail = SupabaseHttp.error(added.second)
-                throw IllegalStateException("Pin ব্যর্থ (HTTP ${added.first}): $detail")
-            }
-            if (!pinExists(session, conversationId, messageId))
-                throw IllegalStateException("Pin request-এর পরও সার্ভারে Pin পাওয়া যায়নি।")
+        val payload = JSONObject().put("p_conversation_id", conversationId)
+            .put("p_message_id", messageId)
+        val response = SupabaseHttp.request("POST", "/rest/v1/rpc/toggle_message_pin",
+            payload, session.accessToken)
+        if (response.first !in 200..299) {
+            throw IllegalStateException("Pin/Unpin ব্যর্থ (HTTP " + response.first + "): " + SupabaseHttp.error(response.second))
+        }
+        val result = response.second.trim().removeSurrounding("\"")
+        if (result != "true" && result != "false") {
+            throw IllegalStateException("সার্ভার Pin/Unpin-এর নিশ্চিত ফলাফল দেয়নি: " + result)
         }
     }
 
@@ -1545,8 +1523,8 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
             } else pendingNewMessages = (pendingNewMessages + 1).coerceAtMost(99)
         }
     }
-    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF111A30), Color(0xFF0B1120), AppBg))).imePadding().padding(horizontal = if (screenWidthDp >= 600) 24.dp else 14.dp, vertical = 10.dp)) {
-        Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF29365B), Color(0xFF172D42), Color(0xFF142238))), RoundedCornerShape(25.dp)).padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF111A30), Color(0xFF0B1120), AppBg))).imePadding().padding(horizontal = if (screenWidthDp >= 600) 18.dp else 8.dp, vertical = 3.dp)) {
+        Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF29365B), Color(0xFF172D42), Color(0xFF142238))), RoundedCornerShape(16.dp)).padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 7.dp, vertical = 5.dp)) {
                 Text("‹", color = Mint, fontSize = 26.sp)
             }
@@ -1776,8 +1754,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                     color = Mint, fontSize = 10.sp)
             }
         }
-        Text("Voice notes up to 2 min · Photos and files up to 15 MB",
-            Modifier.fillMaxWidth().padding(top = 5.dp), color = Color(0xFF66758F), fontSize = 9.sp, textAlign = TextAlign.Center)
+        
     }
     if (selectedMessage != null) {
         val target = selectedMessage!!

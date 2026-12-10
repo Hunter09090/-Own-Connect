@@ -879,7 +879,9 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     LaunchedEffect(session.userId) {
         loadMembers(); loadInbox(); loadGroups(); loadProfile()
         while (true) {
-            if (context.getSharedPreferences("own_connect_settings", Context.MODE_PRIVATE).getBoolean("show_online_status", true)) {\n                Thread { runCatching { SupabaseChat.touchPresence(session) } }.start()\n            }
+            if (context.getSharedPreferences("own_connect_settings", Context.MODE_PRIVATE).getBoolean("show_online_status", true)) {
+                Thread { runCatching { SupabaseChat.touchPresence(session) } }.start()
+            }
             delay(60000)
         }
     }

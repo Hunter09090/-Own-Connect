@@ -915,7 +915,7 @@ private fun OwnConnectScreen(context: Context) {
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Text("PRIVATE BY INVITATION  •  VERSION 1.9.1", color = Color(0xFF8190AA), fontSize = 9.sp, letterSpacing = 1.15.sp)
+                Text("PRIVATE BY INVITATION  •  VERSION 1.11.0", color = Color(0xFF8190AA), fontSize = 9.sp, letterSpacing = 1.15.sp)
             }
         }
     }

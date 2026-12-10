@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "622104493210",
+    "project_id": "own-connect",
+    "storage_bucket": "own-connect.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:622104493210:android:afd318e708bc6cb2153323",
+        "android_client_info": {
+          "package_name": "com.hunter09090.ownconnect"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAELNtAA_Mxs4FQRv1MpQ0o8fgEfjrxs8I"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

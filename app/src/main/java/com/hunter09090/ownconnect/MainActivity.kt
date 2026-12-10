@@ -879,7 +879,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     LaunchedEffect(session.userId) {
         loadMembers(); loadInbox(); loadGroups(); loadProfile()
         while (true) {
-            Thread { runCatching { SupabaseChat.touchPresence(session) } }.start()
+            if (context.getSharedPreferences("own_connect_settings", Context.MODE_PRIVATE).getBoolean("show_online_status", true)) {\n                Thread { runCatching { SupabaseChat.touchPresence(session) } }.start()\n            }
             delay(60000)
         }
     }
@@ -1184,6 +1184,74 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     }
     if (showSettings) {
         OwnConnectSettingsDialog(session.email, onClose = { showSettings = false })
+    }
+}
+
+@Composable
+private fun OwnConnectSettingsDialog(email: String, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("own_connect_settings", Context.MODE_PRIVATE) }
+    var notifications by remember { mutableStateOf(prefs.getBoolean("notifications_enabled", true)) }
+    var sounds by remember { mutableStateOf(prefs.getBoolean("notification_sound", true)) }
+    var vibration by remember { mutableStateOf(prefs.getBoolean("notification_vibration", true)) }
+    var onlineStatus by remember { mutableStateOf(prefs.getBoolean("show_online_status", true)) }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize().padding(10.dp), shape = RoundedCornerShape(28.dp), color = Color(0xFF0E1728)) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Settings", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onClose) { Text("Done", color = Mint) }
+                }
+                Text("ACCOUNT", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+                Column(Modifier.fillMaxWidth().background(Color(0xFF172238), RoundedCornerShape(16.dp)).padding(14.dp)) {
+                    Text("Signed in as", color = MutedText, fontSize = 10.sp)
+                    Text(email, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Private invitation-only account", color = MutedText, fontSize = 10.sp)
+                }
+                Text("NOTIFICATIONS", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+                SettingsSwitchRow("Message notifications", "Show alerts for new messages", notifications) {
+                    notifications = it; prefs.edit().putBoolean("notifications_enabled", it).apply()
+                }
+                SettingsSwitchRow("Notification sound", "Play a sound with message alerts", sounds, enabled = notifications) {
+                    sounds = it; prefs.edit().putBoolean("notification_sound", it).apply()
+                }
+                SettingsSwitchRow("Vibration", "Vibrate for message alerts", vibration, enabled = notifications) {
+                    vibration = it; prefs.edit().putBoolean("notification_vibration", it).apply()
+                }
+                HorizontalDivider(color = Color(0xFF293650))
+                Text("PRIVACY", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+                SettingsSwitchRow("Show online status", "Allow members to see your recent activity", onlineStatus) {
+                    onlineStatus = it; prefs.edit().putBoolean("show_online_status", it).apply()
+                }
+                HorizontalDivider(color = Color(0xFF293650))
+                Text("APP", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+                SettingsInfoRow("Appearance", "Dark premium theme")
+                SettingsInfoRow("Version", "1.10.0 · Own Connect")
+                SettingsInfoRow("Security", "Encrypted session storage")
+                Text("Voice and video calling is under development; call controls will be enabled after the media connection is ready.",
+                    color = MutedText, fontSize = 11.sp, lineHeight = 16.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean, enabled: Boolean = true, onCheckedChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (enabled) Color.White else MutedText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = MutedText, fontSize = 10.sp, lineHeight = 14.sp)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled,
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Mint))
+    }
+}
+
+@Composable
+private fun SettingsInfoRow(title: String, value: String) {
+    Row(Modifier.fillMaxWidth().background(Color(0xFF172238), RoundedCornerShape(12.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text(value, color = MutedText, fontSize = 10.sp)
     }
 }
 

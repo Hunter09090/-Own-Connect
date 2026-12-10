@@ -276,6 +276,85 @@ private fun registerFcmToken(session: AuthSession, token: String) {
     if (response.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(response.second))
 }
 
+private data class OwnCallSession(
+    val id: String,
+    val conversationId: String,
+    val callerId: String,
+    val calleeId: String,
+    val callType: String,
+    val status: String
+)
+
+private data class OwnCallSignal(val id: Long, val senderId: String, val type: String, val payload: JSONObject)
+
+private object SupabaseCalls {
+    fun create(session: AuthSession, conversationId: String, calleeId: String, type: String): OwnCallSession {
+        val payload = JSONObject()
+            .put("conversation_id", conversationId)
+            .put("caller_id", session.userId)
+            .put("callee_id", calleeId)
+            .put("call_type", type)
+            .put("status", "ringing")
+        val response = SupabaseHttp.request("POST", "/rest/v1/call_sessions",
+            payload, session.accessToken, "return=representation")
+        if (response.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(response.second))
+        val rows = JSONArray(response.second)
+        if (rows.length() == 0) throw IllegalStateException("কল সেশন তৈরি হয়নি।")
+        return parseCall(rows.getJSONObject(0))
+    }
+
+    fun incoming(session: AuthSession, conversationId: String): OwnCallSession? {
+        val response = SupabaseHttp.request("GET",
+            "/rest/v1/call_sessions?select=id,conversation_id,caller_id,callee_id,call_type,status&callee_id=eq.${session.userId}&conversation_id=eq.$conversationId&status=eq.ringing&order=created_at.desc&limit=1",
+            token = session.accessToken)
+        if (response.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(response.second))
+        val rows = JSONArray(response.second)
+        return if (rows.length() == 0) null else parseCall(rows.getJSONObject(0))
+    }
+
+    fun sendSignal(session: AuthSession, callId: String, type: String, payload: JSONObject = JSONObject()) {
+        val response = SupabaseHttp.request("POST", "/rest/v1/call_signals",
+            JSONObject().put("call_id", callId).put("sender_id", session.userId)
+                .put("signal_type", type).put("payload", payload),
+            session.accessToken, "return=minimal")
+        if (response.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(response.second))
+    }
+
+    fun signals(session: AuthSession, callId: String, afterId: Long): List<OwnCallSignal> {
+        val response = SupabaseHttp.request("GET",
+            "/rest/v1/call_signals?select=id,sender_id,signal_type,payload&call_id=eq.$callId&id=gt.$afterId&sender_id=neq.${session.userId}&order=id.asc&limit=100",
+            token = session.accessToken)
+        if (response.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(response.second))
+        val rows = JSONArray(response.second)
+        return (0 until rows.length()).map { i ->
+            val row = rows.getJSONObject(i)
+            OwnCallSignal(row.optLong("id"), row.optString("sender_id"),
+                row.optString("signal_type"), row.optJSONObject("payload") ?: JSONObject())
+        }
+    }
+
+    fun updateStatus(session: AuthSession, callId: String, status: String) {
+        val payload = JSONObject().put("status", status)
+        if (status in setOf("ended", "rejected", "missed", "cancelled")) {
+            payload.put("ended_at", java.time.Instant.now().toString())
+        }
+        val response = SupabaseHttp.request("PATCH",
+            "/rest/v1/call_sessions?id=eq.$callId", payload, session.accessToken, "return=minimal")
+        if (response.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(response.second))
+    }
+
+    fun sendIncomingPush(session: AuthSession, callId: String) {
+        val response = SupabaseHttp.request("POST", "/functions/v1/send-call-push",
+            JSONObject().put("call_id", callId), session.accessToken)
+        if (response.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(response.second))
+    }
+
+    private fun parseCall(row: JSONObject) = OwnCallSession(
+        row.optString("id"), row.optString("conversation_id"), row.optString("caller_id"),
+        row.optString("callee_id"), row.optString("call_type"), row.optString("status")
+    )
+}
+
 private object SupabaseChat {
     fun members(session: AuthSession): List<Member> {
         // Keep the member directory independent of the optional presence column.

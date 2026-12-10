@@ -44,7 +44,6 @@ class OwnConnectCallForegroundService : Service() {
                 manager.createNotificationChannel(
                     NotificationChannel(channelId, "Active calls", NotificationManager.IMPORTANCE_LOW).apply {
                         description = "Keeps an active Own Connect call running"
-                        setSound(null, null)
                         enableVibration(false)
                     }
                 )

@@ -41,6 +41,7 @@ internal class OwnCallEngine(
     private var capturer: VideoCapturer? = null
     private var textureHelper: SurfaceTextureHelper? = null
     private var remoteTrack: VideoTrack? = null
+    private val remoteRenderers = mutableSetOf<SurfaceViewRenderer>()
     private var released = false
 
     val eglContext get() = eglBase.eglBaseContext
@@ -167,12 +168,20 @@ internal class OwnCallEngine(
         renderer.init(eglContext, null)
         renderer.setEnableHardwareScaler(true)
         renderer.setMirror(false)
+        remoteRenderers.add(renderer)
         remoteTrack?.addSink(renderer)
     }
 
     fun detachRemoteRenderer(renderer: SurfaceViewRenderer) {
+        remoteRenderers.remove(renderer)
         runCatching { remoteTrack?.removeSink(renderer) }
         runCatching { renderer.release() }
+    }
+
+    private fun publishRemoteTrack(track: VideoTrack) {
+        remoteTrack = track
+        remoteRenderers.forEach { renderer -> runCatching { track.addSink(renderer) } }
+        onRemoteVideo(track)
     }
 
     private val observer = object : PeerConnection.Observer {
@@ -191,16 +200,16 @@ internal class OwnCallEngine(
         override fun onIceCandidate(candidate: IceCandidate) { onIce(candidate) }
         override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) {}
         override fun onAddStream(stream: org.webrtc.MediaStream) {
-            stream.videoTracks.firstOrNull()?.let { remoteTrack = it; onRemoteVideo(it) }
+            stream.videoTracks.firstOrNull()?.let { publishRemoteTrack(it) }
         }
         override fun onRemoveStream(stream: org.webrtc.MediaStream) {}
         override fun onDataChannel(channel: org.webrtc.DataChannel) {}
         override fun onRenegotiationNeeded() {}
         override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<out org.webrtc.MediaStream>) {
-            (receiver.track() as? VideoTrack)?.let { remoteTrack = it; onRemoteVideo(it) }
+            (receiver.track() as? VideoTrack)?.let { publishRemoteTrack(it) }
         }
         override fun onTrack(transceiver: org.webrtc.RtpTransceiver) {
-            (transceiver.receiver.track() as? VideoTrack)?.let { remoteTrack = it; onRemoteVideo(it) }
+            (transceiver.receiver.track() as? VideoTrack)?.let { publishRemoteTrack(it) }
         }
         override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
             if (state == PeerConnection.PeerConnectionState.FAILED) onConnectionState("failed")
@@ -215,6 +224,8 @@ internal class OwnCallEngine(
         runCatching { capturer?.stopCapture() }
         runCatching { capturer?.dispose() }
         runCatching { textureHelper?.dispose() }
+        remoteRenderers.toList().forEach { renderer -> runCatching { remoteTrack?.removeSink(renderer) }; runCatching { renderer.release() } }
+        remoteRenderers.clear()
         runCatching { videoTrack?.dispose() }
         runCatching { videoSource?.dispose() }
         runCatching { audioTrack?.dispose() }

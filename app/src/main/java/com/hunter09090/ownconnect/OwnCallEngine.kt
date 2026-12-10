@@ -19,6 +19,10 @@ import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoCapturer
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 
 /**
  * Own Connect one-to-one WebRTC media engine.
@@ -62,18 +66,7 @@ internal class OwnCallEngine(
             .setVideoDecoderFactory(decoder)
             .createPeerConnectionFactory()
 
-        val iceServers = listOf(
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-            // Public test relay. Replace with private TURN credentials for production deployment.
-            PeerConnection.IceServer.builder("turn:openrelay.metered.ca:80")
-                .setUsername("openrelayproject")
-                .setPassword("openrelayproject")
-                .createIceServer(),
-            PeerConnection.IceServer.builder("turn:openrelay.metered.ca:443?transport=tcp")
-                .setUsername("openrelayproject")
-                .setPassword("openrelayproject")
-                .createIceServer()
-        )
+        val iceServers = loadIceServers()
         val config = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
@@ -87,6 +80,47 @@ internal class OwnCallEngine(
         audioTrack?.let { peer?.addTrack(it, listOf("own-connect-stream")) }
 
         if (videoEnabled) startCamera()
+    }
+
+    private fun loadIceServers(): List<PeerConnection.IceServer> {
+        val fallback = listOf(
+            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
+        )
+        val prefs = context.getSharedPreferences("own_connect_settings", Context.MODE_PRIVATE)
+        val domain = prefs.getString("metered_domain", "").orEmpty().trim()
+            .removePrefix("https://").removePrefix("http://").trimEnd('/')
+        val apiKey = prefs.getString("metered_turn_api_key", "").orEmpty().trim()
+        if (domain.isBlank() || apiKey.isBlank()) return fallback
+
+        return runCatching {
+            val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+            val connection = URL("https://$domain/api/v1/turn/credentials?apiKey=$encodedKey")
+                .openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 8000
+                connection.readTimeout = 8000
+                val status = connection.responseCode
+                if (status !in 200..299) throw IllegalStateException("TURN credentials HTTP $status")
+                val rows = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+                val servers = (0 until rows.length()).mapNotNull { index ->
+                    val row = rows.optJSONObject(index) ?: return@mapNotNull null
+                    val rawUrls = row.opt("urls")
+                    val urls = when (rawUrls) {
+                        is JSONArray -> (0 until rawUrls.length()).mapNotNull { rawUrls.optString(it).takeIf(String::isNotBlank) }
+                        is String -> listOf(rawUrls).filter(String::isNotBlank)
+                        else -> emptyList()
+                    }
+                    if (urls.isEmpty()) return@mapNotNull null
+                    val builder = PeerConnection.IceServer.builder(urls)
+                    row.optString("username").takeIf { it.isNotBlank() && it != "null" }?.let(builder::setUsername)
+                    row.optString("credential").takeIf { it.isNotBlank() && it != "null" }?.let(builder::setPassword)
+                    builder.createIceServer()
+                }
+                if (servers.isEmpty()) fallback else servers + fallback
+            } finally {
+                connection.disconnect()
+            }
+        }.getOrDefault(fallback)
     }
 
     private fun startCamera() {

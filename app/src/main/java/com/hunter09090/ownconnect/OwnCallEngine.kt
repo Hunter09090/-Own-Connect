@@ -42,6 +42,8 @@ internal class OwnCallEngine(
     private var textureHelper: SurfaceTextureHelper? = null
     private var remoteTrack: VideoTrack? = null
     private val remoteRenderers = mutableSetOf<SurfaceViewRenderer>()
+    private val pendingRemoteIce = mutableListOf<IceCandidate>()
+    private var remoteDescriptionReady = false
     private var released = false
 
     val eglContext get() = eglBase.eglBaseContext
@@ -126,6 +128,8 @@ internal class OwnCallEngine(
         val remote = SessionDescription(SessionDescription.Type.OFFER, offer)
         p.setRemoteDescription(object : SdpObserver {
             override fun onSetSuccess() {
+                remoteDescriptionReady = true
+                flushRemoteIce()
                 p.createAnswer(object : SdpObserver {
                     override fun onCreateSuccess(description: SessionDescription) {
                         p.setLocalDescription(object : SdpObserver {
@@ -149,7 +153,10 @@ internal class OwnCallEngine(
     fun setAnswer(answer: String, onError: (String) -> Unit = {}) {
         val p = peer ?: return onError("কল সংযোগ প্রস্তুত নয়।")
         p.setRemoteDescription(object : SdpObserver {
-            override fun onSetSuccess() {}
+            override fun onSetSuccess() {
+                remoteDescriptionReady = true
+                flushRemoteIce()
+            }
             override fun onSetFailure(error: String) { onError(error) }
             override fun onCreateSuccess(value: SessionDescription?) {}
             override fun onCreateFailure(error: String) { onError(error) }
@@ -157,7 +164,12 @@ internal class OwnCallEngine(
     }
 
     fun addRemoteIce(candidate: IceCandidate) {
-        peer?.addIceCandidate(candidate)
+        if (remoteDescriptionReady) peer?.addIceCandidate(candidate) else pendingRemoteIce.add(candidate)
+    }
+
+    private fun flushRemoteIce() {
+        pendingRemoteIce.toList().forEach { peer?.addIceCandidate(it) }
+        pendingRemoteIce.clear()
     }
 
     fun setMicrophoneEnabled(enabled: Boolean) { audioTrack?.setEnabled(enabled) }

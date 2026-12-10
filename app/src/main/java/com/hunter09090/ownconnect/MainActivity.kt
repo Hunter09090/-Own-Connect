@@ -742,7 +742,7 @@ private fun OwnConnectScreen(context: Context) {
                 Box(Modifier.size(112.dp).background(Brush.linearGradient(listOf(Color(0xFF5D5CCB), Color(0xFF267F91))), CircleShape), contentAlignment = Alignment.Center) {
                     Image(painter = painterResource(R.drawable.own_connect_logo), contentDescription = "Own Connect logo", modifier = Modifier.size(78.dp))
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(6.dp))
                 Text("Own Connect", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.9).sp)
                 Text("A quieter, closer space for your people.", color = Color(0xFFB8C5DC), fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
@@ -885,17 +885,17 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     }
     Column(Modifier.fillMaxSize()
         .background(Brush.verticalGradient(listOf(Color(0xFF10172A), AppBg, Color(0xFF080B14))))
-        .padding(horizontal = if (screenWidthDp >= 600) 28.dp else 16.dp, vertical = 14.dp)) {
+        .padding(horizontal = if (screenWidthDp >= 600) 22.dp else 10.dp, vertical = 5.dp)) {
         Row(
             Modifier.fillMaxWidth()
                 .background(Brush.linearGradient(listOf(Color(0xFF222B4B), Color(0xFF14263A), Color(0xFF172238))), RoundedCornerShape(24.dp))
-                .padding(horizontal = 15.dp, vertical = 13.dp),
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Image(painterResource(R.drawable.own_connect_logo), "Own Connect logo", Modifier.size(46.dp))
+            Image(painterResource(R.drawable.own_connect_logo), "Own Connect logo", Modifier.size(34.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Own Connect", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.55).sp)
+                Text("Own Connect", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.55).sp)
                 Text("YOUR PRIVATE SPACE  •  ${session.email}", color = Color(0xFFB6C2D8), fontSize = 9.sp, maxLines = 1, letterSpacing = 0.35.sp)
             }
             AvatarView(session, profileAvatarPath, profileName.ifBlank { "U" }, 38.dp, Modifier.clickable { showProfile=true; profileError=null; loadProfile() })
@@ -911,7 +911,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                     Modifier.weight(1f)
                         .background(if (tab == key) Brush.linearGradient(listOf(Color(0xFF5B63B8), Color(0xFF287D87))) else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)), RoundedCornerShape(14.dp))
                         .clickable { tab = key }
-                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(label, color = if (tab == key) Color.White else Color(0xFF9BAAC2),
@@ -923,7 +923,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         if(tab=="inbox") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Messages", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.55).sp)
+                    Text("Messages", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.55).sp)
                     Text("${inbox.size} conversations  •  ${inbox.count { it.unread }} unread", color = MutedText, fontSize = 11.sp)
                 }
                 TextButton(onClick = { loadInbox() }) { Text("Refresh", color = Mint, fontSize = 12.sp) }
@@ -952,10 +952,10 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                 }
             } else if (visibleInbox.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment=Alignment.Center) {
                 Text("No matching conversations", color = MutedText, fontSize = 12.sp)
-            } else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 10.dp)) {
+            } else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp), contentPadding = PaddingValues(top = 4.dp, bottom = 6.dp)) {
                 items(visibleInbox,key={it.conversationId}) { item ->
-                    Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF1C2B46), Color(0xFF121D31))), RoundedCornerShape(22.dp)).clickable { activeMember=item.member; activeConversation=item.conversationId }.padding(horizontal = 16.dp, vertical = 17.dp),verticalAlignment=Alignment.CenterVertically) {
-                        AvatarView(session, item.member.avatarPath, item.member.name, 50.dp)
+                    Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF1C2B46), Color(0xFF121D31))), RoundedCornerShape(16.dp)).clickable { activeMember=item.member; activeConversation=item.conversationId }.padding(horizontal = 11.dp, vertical = 10.dp),verticalAlignment=Alignment.CenterVertically) {
+                        AvatarView(session, item.member.avatarPath, item.member.name, 40.dp)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment=Alignment.CenterVertically) {
@@ -974,7 +974,7 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
         } else if (tab == "groups") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Your Groups", color=Color.White, fontSize=23.sp, fontWeight=FontWeight.ExtraBold, letterSpacing=(-0.45).sp)
+                    Text("Your Groups", color=Color.White, fontSize=20.sp, fontWeight=FontWeight.Bold, letterSpacing=(-0.45).sp)
                     Text("${groups.size} private group conversations", color=MutedText, fontSize=11.sp)
                 }
                 Button(onClick = { groupTitle=""; selectedGroupMembers=emptySet(); showCreateGroup=true }, enabled=!groupBusy) { Text("Create +") }
@@ -986,10 +986,10 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
                         Text("Create + চাপ দিয়ে প্রথম Group তৈরি করো", color=Color.LightGray, fontSize=12.sp)
                     }
                 }
-            } else LazyColumn(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            } else LazyColumn(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(5.dp)) {
                 items(groups, key={it.id}) { group ->
                     Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF1A2942), Color(0xFF121C30))), RoundedCornerShape(21.dp))
-                        .padding(horizontal = 15.dp, vertical = 15.dp), verticalAlignment=Alignment.CenterVertically) {
+                        .padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment=Alignment.CenterVertically) {
                         Box(Modifier.size(46.dp).background(Color(0xFF263B60), CircleShape), contentAlignment=Alignment.Center) {
                             Text("G", color=Mint, fontWeight=FontWeight.Bold, fontSize = 18.sp)
                         }
@@ -1612,7 +1612,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                     }
                                 }
                             } else {
-                                Text(if (msg.deletedAt != null) "This message was deleted" else if (msg.attachmentPath != null) "📎 " + msg.body + "\nTap to open · Private link expires in 1 hour" else msg.body,
+                                Text(if (msg.deletedAt != null) "This message was deleted" else if (msg.attachmentPath != null) "📎 " + msg.body else msg.body,
                                     color = if (msg.deletedAt != null) Color(0xFFB5C0D2) else Color.White, fontSize = 13.sp, lineHeight = 17.sp)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {

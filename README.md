@@ -2,7 +2,10 @@
 
 Private, invitation-only Android messenger project.
 
-## Current project status (v1.7.1)
+## Current project status (v1.8.0)
+
+- v1.8.0: refreshed premium dark visual system, gradient surfaces, refined navigation, inbox/group/member cards, and chat bubbles.
+- v1.8.0: added migration 015 to explicitly restore authenticated table privileges and RLS policies for pinned messages.
 
 - Invitation-based email registration, email verification, login, password recovery, and encrypted local session storage.
 - Member directory with search and editable personal display name and bio.
@@ -15,8 +18,8 @@ Private, invitation-only Android messenger project.
 - Private image and file sharing (images, PDF, Office documents, ZIP; 15 MB maximum) using authenticated Supabase Storage and expiring signed links; images preview inside chat.
 - Voice notes with waveform-style display, playback progress/seeking, 1x/1.5x/2x speed, explicit Send and Cancel controls during recording, and upload state.
 - Refreshed dark premium UI across authentication, home navigation, inbox search, conversation headers, message bubbles and the responsive chat composer.
-- v1.7.1: latest 200 messages are fetched first; chats auto-scroll to the newest message while preserving manual scroll-up reading, with a jump-to-latest indicator for incoming messages.
-- v1.7.1: message reactions (👍 ❤️ 😂 😮 😢 🔥), pin/unpin, text-message forwarding, and direct-chat typing indicator.
+- v1.8.0: latest 200 messages are fetched first; chats auto-scroll to the newest message while preserving manual scroll-up reading, with a jump-to-latest indicator for incoming messages.
+- v1.8.0: message reactions (👍 ❤️ 😂 😮 😢 🔥), pin/unpin, text-message forwarding, and direct-chat typing indicator.
 - Private profile photo upload, avatar display, and last-seen/online status based on periodic presence updates.
 - Android local notifications for incoming messages while the app process is running in the background; message polling continues while the app is active.
 - True remote push notifications when the app is fully closed, voice/video calls, and end-to-end encryption are not enabled yet.
@@ -35,7 +38,8 @@ Open the **Actions** tab and download the `Own-Connect-debug` artifact from a su
 6. Run `supabase/migrations/012_v140_voice_message_storage.sql` to enable M4A voice messages if not already applied.
 7. Run `supabase/migrations/013_v150_private_profile_avatars.sql` to enable private profile photos.
 8. Run `supabase/migrations/014_v170_reactions_pins_typing.sql` to enable message reactions, pinned messages, and typing indicators.
-9. Signup remains invitation-only. Never put a plain invitation code, service-role key, or other secret in this repository.
+9. Run `supabase/migrations/015_fix_pinned_messages_permissions.sql` to explicitly restore authenticated privileges and RLS policies for pinned messages if Pin returns HTTP 403.
+10. Signup remains invitation-only. Never put a plain invitation code, service-role key, or other secret in this repository.
 10. Keep the project URL and publishable/anon key in app configuration only. Never use the service-role key in the Android app or commit secrets.
 
 ## Security and cost notes

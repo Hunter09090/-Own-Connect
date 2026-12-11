@@ -915,7 +915,7 @@ private fun OwnConnectScreen(context: Context) {
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Text("PRIVATE BY INVITATION  •  VERSION 1.11.0", color = Color(0xFF8190AA), fontSize = 9.sp, letterSpacing = 1.15.sp)
+                Text("PRIVATE BY INVITATION  •  VERSION 1.12.0", color = Color(0xFF8190AA), fontSize = 9.sp, letterSpacing = 1.15.sp)
             }
         }
     }
@@ -1331,6 +1331,7 @@ private fun OwnConnectSettingsDialog(session: AuthSession, onClose: () -> Unit) 
     var sounds by remember { mutableStateOf(prefs.getBoolean("notification_sound", true)) }
     var vibration by remember { mutableStateOf(prefs.getBoolean("notification_vibration", true)) }
     var onlineStatus by remember { mutableStateOf(prefs.getBoolean("show_online_status", true)) }
+    var callSpeakerDefault by remember { mutableStateOf(prefs.getBoolean("call_speaker_default", true)) }
     var meteredDomain by remember { mutableStateOf(prefs.getString("metered_domain", "").orEmpty()) }
     var meteredTurnKey by remember { mutableStateOf(prefs.getString("metered_turn_api_key", "").orEmpty()) }
     var showTurnKey by remember { mutableStateOf(false) }
@@ -1366,6 +1367,12 @@ private fun OwnConnectSettingsDialog(session: AuthSession, onClose: () -> Unit) 
                         val older = java.time.Instant.now().minusSeconds(180).toString()
                         SupabaseHttp.request("PATCH", "/rest/v1/profiles?id=eq.${session.userId}", JSONObject().put("last_seen_at", older), session.accessToken, "return=minimal")
                     }.start()
+                }
+                HorizontalDivider(color = Color(0xFF293650))
+                Text("CALL PREFERENCES", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+                SettingsSwitchRow("Speakerphone by default", "Start calls using the loudspeaker; turn it off for earpiece mode", callSpeakerDefault) {
+                    callSpeakerDefault = it
+                    prefs.edit().putBoolean("call_speaker_default", it).apply()
                 }
                 HorizontalDivider(color = Color(0xFF293650))
                 Text("CALL CONNECTIVITY", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
@@ -1406,7 +1413,7 @@ private fun OwnConnectSettingsDialog(session: AuthSession, onClose: () -> Unit) 
                 HorizontalDivider(color = Color(0xFF293650))
                 Text("APP", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                 SettingsInfoRow("Appearance", "Dark premium theme")
-                SettingsInfoRow("Version", "1.11.0 · Own Connect")
+                SettingsInfoRow("Version", "1.12.0 · Own Connect")
                 SettingsInfoRow("Security", "Encrypted session storage")
                 Text("One-to-one audio and video calling is available in direct chats. Background incoming-call alerts need the Firebase push setup to be deployed.",
                     color = MutedText, fontSize = 11.sp, lineHeight = 16.sp)
@@ -1416,6 +1423,22 @@ private fun OwnConnectSettingsDialog(session: AuthSession, onClose: () -> Unit) 
 }
 
 @Composable
+@Composable
+private fun CallControlButton(icon: String, label: String, active: Boolean, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Box(
+            Modifier.size(58.dp).background(
+                if (active) Color(0xFF315C72) else Color(0xFF26334A),
+                CircleShape
+            ).clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(icon, fontSize = 22.sp)
+        }
+        Text(label, color = Color(0xFFD4DCEC), fontSize = 9.sp, maxLines = 1)
+    }
+}
+
 private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean, enabled: Boolean = true, onCheckedChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -1579,7 +1602,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
     var callSeconds by remember(conversationId) { mutableIntStateOf(0) }
     var microphoneEnabled by remember(conversationId) { mutableStateOf(true) }
     var cameraEnabled by remember(conversationId) { mutableStateOf(true) }
-    var speakerEnabled by remember(conversationId) { mutableStateOf(true) }
+    var speakerEnabled by remember(conversationId) { mutableStateOf(context.getSharedPreferences("own_connect_settings", Context.MODE_PRIVATE).getBoolean("call_speaker_default", true)) }
     var callRenderer by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager }
 
@@ -1675,7 +1698,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                         activeCall = call
                         callEngine = engine
                         audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
-                        audioManager.isSpeakerphoneOn = true
+                        audioManager.isSpeakerphoneOn = speakerEnabled
                         runCatching { OwnCallForeground.start(context, call.callType) }
                         callStatus = "calling"
                         lastSignalId = 0L
@@ -2351,11 +2374,19 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
 
     if (activeCall != null) {
         val call = activeCall!!
-        AlertDialog(
+        Dialog(
             onDismissRequest = { finishCall() },
-            title = { Text(if (call.callType == "video") "Video call · ${member.name}" else "Audio call · ${member.name}", color = Color.White) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = Color(0xFF080D18)
+            ) {
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(listOf(Color(0xFF1A2B4A), Color(0xFF10182A), Color(0xFF080D18)))
+                    )
+                ) {
                     if (call.callType == "video") {
                         AndroidView(
                             factory = { viewContext ->
@@ -2364,54 +2395,146 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                     callEngine?.attachRemoteRenderer(renderer)
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth().height(210.dp)
+                            modifier = Modifier.fillMaxSize()
                         )
-                        if (remoteVideoTrack == null) Text("অপর পক্ষের ভিডিওর অপেক্ষায়…", color = MutedText, fontSize = 11.sp)
+                        if (remoteVideoTrack == null) {
+                            Column(
+                                Modifier.align(Alignment.Center),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                AvatarView(session, member.avatarPath, member.name, 104.dp)
+                                Text("অপর পক্ষের ভিডিওর অপেক্ষায়…", color = Color.White, fontSize = 13.sp)
+                            }
+                        }
                     } else {
-                        AvatarView(session, member.avatarPath, member.name, 76.dp)
-                    }
-                    if (callError != null) Text(callError!!, color = Color(0xFFFF9999), fontSize = 11.sp)
-                    Text(
-                        when (callStatus) {
-                            "calling" -> "Calling…"
-                            "calling_no_push" -> "Calling… (Push notification setup pending)"
-                            "connecting" -> "Connecting…"
-                            "connected" -> formatDuration(callSeconds * 1000)
-                            "disconnected" -> "Connection interrupted…"
-                            "failed" -> "Connection failed"
-                            else -> "Call in progress"
-                        },
-                        color = if (callStatus == "connected") Mint else MutedText,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = {
-                            microphoneEnabled = !microphoneEnabled
-                            callEngine?.setMicrophoneEnabled(microphoneEnabled)
-                        }) { Text(if (microphoneEnabled) "Mute" else "Unmute", color = Mint) }
-                        TextButton(onClick = {
-                            speakerEnabled = !speakerEnabled
-                            audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
-                            audioManager.isSpeakerphoneOn = speakerEnabled
-                        }) { Text(if (speakerEnabled) "Speaker" else "Earpiece", color = Mint) }
-                    }
-                    if (call.callType == "video") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = {
-                                cameraEnabled = !cameraEnabled
-                                callEngine?.setCameraEnabled(cameraEnabled)
-                            }) { Text(if (cameraEnabled) "Camera off" else "Camera on", color = Mint) }
-                            TextButton(onClick = { callEngine?.switchCamera() }) { Text("Switch camera", color = Mint) }
+                        Column(
+                            Modifier.align(Alignment.Center).padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Box(
+                                Modifier.size(154.dp).background(
+                                    Brush.linearGradient(listOf(Color(0xFF5265B8), Color(0xFF208A8A))),
+                                    CircleShape
+                                ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AvatarView(session, member.avatarPath, member.name, 138.dp)
+                            }
+                            Text(member.name, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                            Text("Own Connect · ব্যক্তিগত কল", color = Color(0xFFB9C8DF), fontSize = 12.sp)
                         }
                     }
+
+                    Column(
+                        Modifier.fillMaxWidth().align(Alignment.TopCenter)
+                            .background(Brush.verticalGradient(listOf(Color(0xCC080D18), Color.Transparent)))
+                            .padding(start = 18.dp, end = 18.dp, top = 24.dp, bottom = 34.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            if (call.callType == "video") "ভিডিও কল" else "অডিও কল",
+                            color = Color(0xFFB9C8DF), fontSize = 11.sp, letterSpacing = 1.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(7.dp))
+                        Text(member.name, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            when (callStatus) {
+                                "calling" -> "কল করা হচ্ছে…"
+                                "calling_no_push" -> "কল করা হচ্ছে…"
+                                "connecting" -> "সংযোগ স্থাপন হচ্ছে…"
+                                "connected" -> formatDuration(callSeconds * 1000)
+                                "disconnected" -> "সংযোগ সাময়িক বিচ্ছিন্ন"
+                                "failed" -> "সংযোগ ব্যর্থ"
+                                else -> "কল চলছে"
+                            },
+                            color = if (callStatus == "connected") Mint else Color(0xFFD1D9E8),
+                            fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+                        )
+                        if (callStatus == "calling_no_push") {
+                            Text("নোটিফিকেশন পাঠানো যায়নি; অ্যাপ খোলা থাকলে কল আসতে পারে।",
+                                color = Color(0xFFFFD18A), fontSize = 10.sp, textAlign = TextAlign.Center)
+                        }
+                    }
+
+                    if (call.callType == "video") {
+                        Row(
+                            Modifier.align(Alignment.TopEnd).padding(top = 112.dp, end = 16.dp)
+                                .background(Color(0xAA111B2D), RoundedCornerShape(18.dp)).padding(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("LIVE VIDEO", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (callError != null) {
+                        Text(
+                            callError!!,
+                            Modifier.align(Alignment.BottomCenter).padding(bottom = 154.dp, start = 22.dp, end = 22.dp)
+                                .background(Color(0xCC4A2028), RoundedCornerShape(12.dp)).padding(10.dp),
+                            color = Color(0xFFFFB4B4), fontSize = 11.sp, textAlign = TextAlign.Center
+                        )
+                    }
+
+                    Column(
+                        Modifier.fillMaxWidth().align(Alignment.BottomCenter)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xEE080D18), Color(0xFF080D18))))
+                            .padding(horizontal = 22.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CallControlButton(
+                                icon = if (microphoneEnabled) "🎙" else "🔇",
+                                label = if (microphoneEnabled) "মাইক" else "মিউট",
+                                active = !microphoneEnabled
+                            ) {
+                                microphoneEnabled = !microphoneEnabled
+                                callEngine?.setMicrophoneEnabled(microphoneEnabled)
+                            }
+                            CallControlButton(
+                                icon = if (speakerEnabled) "🔊" else "📞",
+                                label = if (speakerEnabled) "স্পিকার" else "ইয়ারপিস",
+                                active = speakerEnabled
+                            ) {
+                                speakerEnabled = !speakerEnabled
+                                audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+                                audioManager.isSpeakerphoneOn = speakerEnabled
+                            }
+                            if (call.callType == "video") {
+                                CallControlButton(
+                                    icon = if (cameraEnabled) "📹" else "🚫",
+                                    label = if (cameraEnabled) "ক্যামেরা" else "বন্ধ",
+                                    active = !cameraEnabled
+                                ) {
+                                    cameraEnabled = !cameraEnabled
+                                    callEngine?.setCameraEnabled(cameraEnabled)
+                                }
+                                CallControlButton(icon = "🔄", label = "ক্যামেরা ঘোরান", active = false) {
+                                    callEngine?.switchCamera()
+                                }
+                            }
+                        }
+                        Box(
+                            Modifier.size(width = 76.dp, height = 58.dp)
+                                .background(Color(0xFFE34E62), RoundedCornerShape(30.dp))
+                                .clickable { finishCall() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("☎", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text("কল শেষ করুন", color = Color(0xFFFFB4B4), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { finishCall() }) { Text("End call", color = Color(0xFFFF7777)) }
-            },
-            containerColor = CardBg
-        )
+            }
+        }
     }
 
     if (selectedMessage != null) {

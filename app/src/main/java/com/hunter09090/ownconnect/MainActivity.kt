@@ -1699,7 +1699,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                         callEngine = engine
                         audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
                         audioManager.isSpeakerphoneOn = speakerEnabled
-                        // Keep the call in the foreground activity; do not start a microphone/camera FGS here.
+                        // Keep the call UI in the foreground activity. A microphone/camera foreground service can throw on newer Android versions.
                         callStatus = "calling"
                         lastSignalId = 0L
                         engine.createOffer(

@@ -1699,7 +1699,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                         callEngine = engine
                         audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
                         audioManager.isSpeakerphoneOn = speakerEnabled
-                        runCatching { OwnCallForeground.start(context, call.callType) }
+                        // Keep the call in the foreground activity; do not start a microphone/camera FGS here.
                         callStatus = "calling"
                         lastSignalId = 0L
                         engine.createOffer(
@@ -1740,7 +1740,7 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                         lastSignalId = 0L
                         audioManager.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
                         audioManager.isSpeakerphoneOn = true
-                        runCatching { OwnCallForeground.start(context, acceptedCall.callType) }
+                        // Keep the call in the foreground activity; do not start a microphone/camera FGS here.
                     }.onFailure { callError = it.message ?: "কল গ্রহণ করা যায়নি।" }
                 }
             }.start()

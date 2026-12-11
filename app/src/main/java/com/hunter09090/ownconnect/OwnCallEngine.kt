@@ -53,12 +53,26 @@ internal class OwnCallEngine(
     val eglContext get() = eglBase.eglBaseContext
     val remoteVideo: VideoTrack? get() = remoteTrack
 
+    companion object {
+        @Volatile private var peerFactoryInitialized = false
+
+        private fun initializePeerConnectionFactory(context: Context) {
+            if (peerFactoryInitialized) return
+            synchronized(OwnCallEngine::class.java) {
+                if (!peerFactoryInitialized) {
+                    PeerConnectionFactory.initialize(
+                        PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
+                            .createInitializationOptions()
+                    )
+                    peerFactoryInitialized = true
+                }
+            }
+        }
+    }
+
     fun start() {
         check(!released) { "Call engine already released" }
-        PeerConnectionFactory.initialize(
-            PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
-                .createInitializationOptions()
-        )
+        initializePeerConnectionFactory(context)
         val encoder = DefaultVideoEncoderFactory(eglContext, true, true)
         val decoder = DefaultVideoDecoderFactory(eglContext)
         factory = PeerConnectionFactory.builder()

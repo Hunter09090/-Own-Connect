@@ -1831,7 +1831,10 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
         }
     }
 
-    DisposableEffect(activeCall?.id) {
+    // Dispose call resources only when this chat screen leaves composition.
+    // Keying this effect by activeCall?.id would run the old onDispose as soon as
+    // a new call is created, immediately ending every outgoing call.
+    DisposableEffect(Unit) {
         onDispose {
             callRenderer?.let { renderer -> runCatching { callEngine?.detachRemoteRenderer(renderer) } }
             callRenderer = null

@@ -1423,7 +1423,6 @@ private fun OwnConnectSettingsDialog(session: AuthSession, onClose: () -> Unit) 
 }
 
 @Composable
-@Composable
 private fun CallControlButton(icon: String, label: String, active: Boolean, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Box(
@@ -1439,6 +1438,7 @@ private fun CallControlButton(icon: String, label: String, active: Boolean, onCl
     }
 }
 
+@Composable
 private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean, enabled: Boolean = true, onCheckedChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {

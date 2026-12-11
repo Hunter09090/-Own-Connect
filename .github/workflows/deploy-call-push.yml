@@ -55,6 +55,6 @@ jobs:
           supabase secrets set --yes "FIREBASE_SERVICE_ACCOUNT=$FIREBASE_SERVICE_ACCOUNT" --project-ref zddvxjkifckwspychash
 
       - name: Deploy incoming-call push function
-        run: supabase functions deploy send-call-push --project-ref zddvxjkifckwspychash --use-api
+        run: supabase functions deploy send-call-push --project-ref zddvxjkifckwspychash --use-api --yes
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}

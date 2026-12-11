@@ -70,6 +70,7 @@ internal class OwnCallEngine(
         }
     }
 
+    // The native WebRTC factory is initialized once per process before creating peer connections.
     fun start() {
         check(!released) { "Call engine already released" }
         initializePeerConnectionFactory(context)

@@ -376,7 +376,19 @@ private object SupabaseCalls {
     fun sendIncomingPush(session: AuthSession, callId: String) {
         val response = SupabaseHttp.request("POST", "/functions/v1/send-call-push",
             JSONObject().put("call_id", callId), session.accessToken)
-        if (response.first !in 200..299) throw IllegalStateException(SupabaseHttp.error(response.second))
+        if (response.first !in 200..299) {
+            throw IllegalStateException("Push server error (${response.first}): ${SupabaseHttp.error(response.second)}")
+        }
+        val body = runCatching { JSONObject(response.second) }.getOrDefault(JSONObject())
+        val sent = body.optInt("sent", -1)
+        val total = body.optInt("total", 0)
+        if (sent == 0) {
+            val reason = body.optString("message").ifBlank { body.optString("error") }
+            throw IllegalStateException(reason.ifBlank { "প্রাপকের ফোনে FCM token পাওয়া যায়নি। দ্বিতীয় ফোনে Login করে কিছুক্ষণ অ্যাপ খোলা রাখুন।" })
+        }
+        if (sent > 0 && total > sent) {
+            throw IllegalStateException("Push আংশিক পাঠানো হয়েছে: $sent/$total device")
+        }
     }
 
     private fun parseCall(row: JSONObject) = OwnCallSession(
@@ -1009,9 +1021,20 @@ private fun ChatHomeScreen(context: Context, session: AuthSession, onSignOut: ()
     }
     LaunchedEffect(session.userId) {
         loadMembers(); loadInbox(); loadGroups(); loadProfile()
-        FirebaseMessaging.getInstance().token.addOnSuccessListener { fcmToken ->
-            Thread { runCatching { registerFcmToken(session, fcmToken) } }.start()
-        }
+        FirebaseMessaging.getInstance().token
+            .addOnSuccessListener { fcmToken ->
+                Thread {
+                    val registration = runCatching { registerFcmToken(session, fcmToken) }
+                    Handler(Looper.getMainLooper()).post {
+                        registration.onFailure {
+                            error = "কল নোটিফিকেশন সেটআপ ব্যর্থ: ${it.message ?: "অজানা ত্রুটি"}"
+                        }
+                    }
+                }.start()
+            }
+            .addOnFailureListener { tokenError ->
+                error = "Firebase device token পাওয়া যায়নি: ${tokenError.message ?: "অজানা ত্রুটি"}"
+            }
         while (true) {
             if (context.getSharedPreferences("own_connect_settings", Context.MODE_PRIVATE).getBoolean("show_online_status", true)) {
                 Thread { runCatching { SupabaseChat.touchPresence(session) } }.start()
@@ -1710,7 +1733,12 @@ private fun DirectChatScreen(session: AuthSession, member: Member, conversationI
                                         SupabaseCalls.sendIncomingPush(session, call.id)
                                     }
                                     Handler(Looper.getMainLooper()).post {
-                                        if (sent.isFailure) callStatus = "calling_no_push"
+                                        if (sent.isFailure) {
+                                            callStatus = "calling_no_push"
+                                            callError = "কলের notification পাঠানো যায়নি: ${sent.exceptionOrNull()?.message ?: "অজানা ত্রুটি"}"
+                                        } else {
+                                            callError = null
+                                        }
                                     }
                                 }.start()
                             },
